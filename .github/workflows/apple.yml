@@ -43,6 +43,9 @@ jobs:
       - name: Build the core
         run: scripts/build-xcframework.sh 2>&1 | tee -a "$LOG"
 
+      - name: Verify the XCFramework for App Store distribution
+        run: scripts/verify-xcframework.sh 2>&1 | tee -a "$LOG"
+
       # The released core is used with the bindings in the repository, so
       # they have to be the ones it was built with.
       - name: Check that the bindings are up to date

@@ -181,7 +181,15 @@ function's validators. A function without a `returns` validator returns a
 | `v.any()`, any other union, no validator | `ConvexValue` |
 
 A query that takes `paginationOpts` gets a `PaginatedQueryReference`, for
-`client.paginate`.
+`client.paginate`. A paginated query that also accepts `streamArgs` gets an
+`AgentMessageQueryReference` (importing `ConvexKitAgent`). You can also pass
+`--config convexkit-codegen.json` or `--return-type fn=SwiftType` to override
+return or item types, or run the bundled SwiftPM Command Plugin directly:
+
+```sh
+swift package plugin --allow-writing-to-package-directory convexkit-codegen \
+  --spec function-spec.json --output Sources/MyApp/ConvexAPI.swift
+```
 
 You can also declare functions by hand, with your own `Codable` types:
 
@@ -192,11 +200,33 @@ let list = QueryReference<ListArgs, [Message]>("messages:list")
 In your own types, `Int64` is a Convex `v.int64()` and every other number type
 is a `v.number()`. A `Date` is a number of milliseconds, like `_creationTime`.
 
+## Production features
+
+- **Query cache & cold-start snapshots:** Configure `QueryCacheConfiguration`
+  on `ConvexClient` to keep idle subscriptions warm across navigation, pass
+  `keepPrevious: true` on `@ConvexQuery` / `ObservedQuery.update(...)` to avoid
+  empty flashes (`isStale`), and attach `DiskSnapshotStore` (`persist: true` /
+  `persisted: true`) for instant first-frame cold-start rendering with
+  per-account `snapshotNamespace` isolation.
+- **Agent streaming (`ConvexKitAgent`):** Swift port of `@convex-dev/agent/react`
+  with `AgentDeltaStreams`, `AgentUIMessages`, `@ConvexUIMessages`,
+  `OptimisticLocalStore.optimisticallySendMessage`, and `SmoothText`.
+- **Mobile lifecycle & network resilience:** `pause()`, `resume()`,
+  `reconnectIfNeeded()`, automatic `NWPathMonitor` reconnect on Apple platforms,
+  and `ConnectionDetails` (`isWebSocketConnected`, `hasInflightRequests`,
+  `connectionRetries`, `hasEverConnected`, `isPaused`).
+- **HTTP Actions & file uploads:** Automatic `.convex.cloud` → `.convex.site`
+  URL derivation, `uploadData`/`uploadFile` for Convex storage URLs, and
+  `httpAction`/`httpActionData` with custom headers and upload progress.
+- **SwiftUI `#Preview` & mock testing:** `ConvexClient.preview { mock in ... }`
+  and `MockConvexBackend` for deterministic previews and unit tests without a
+  backend.
+- **App Store verification:** `Sources/ConvexKit/PrivacyInfo.xcprivacy` is
+  bundled with `ConvexKit`, and `scripts/verify-xcframework.sh` verifies slice
+  architectures, deployment targets (iOS 17.0 / macOS 14.0), and clean
+  device/simulator separation.
+
 ## Not done yet
 
-- Authentication is wired through (`setAuth(token:)`, `setAuth(tokenProvider:)`)
-  but only tested as far as the token provider being called. It hasn't been run
-  against a deployment that checks tokens.
 - The XCFramework covers iOS and macOS. tvOS, watchOS and visionOS need more
   Rust targets.
-- There's no SwiftPM plugin for the code generator, and no file upload helper.

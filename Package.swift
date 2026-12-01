@@ -68,7 +68,8 @@ let package = Package(
         ),
         .target(
             name: "ConvexKit",
-            dependencies: ["ConvexKitBindings"]
+            dependencies: ["ConvexKitBindings"],
+            resources: [.copy("PrivacyInfo.xcprivacy")]
         ),
         // Property wrappers for SwiftUI views. Empty where there's no SwiftUI.
         .target(
