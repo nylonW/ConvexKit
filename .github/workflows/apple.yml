@@ -20,10 +20,11 @@ defaults:
 jobs:
   build:
     runs-on: macos-latest
-    env:
-      LOG: ${{ runner.temp }}/build.log
     steps:
       - uses: actions/checkout@v4
+
+      - name: Choose where the build log goes
+        run: echo "LOG=$RUNNER_TEMP/build.log" >> "$GITHUB_ENV"
 
       - name: Add the Rust targets
         run: >
