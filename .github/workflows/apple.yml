@@ -19,7 +19,9 @@ defaults:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # An Intel runner builds every target just as well, and these are easier
+    # to get than the arm64 ones.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
