@@ -4,7 +4,8 @@
 #   scripts/build-rust.sh [debug|release]
 #
 # The static library ends up in rust/target/<profile>, where Package.swift
-# looks for it on Linux. For Apple platforms, use scripts/build-xcframework.sh.
+# looks for it on Linux. On macOS, Package.swift uses ConvexKitFFI.xcframework
+# instead, which scripts/build-xcframework.sh builds.
 set -euo pipefail
 
 profile="${1:-debug}"

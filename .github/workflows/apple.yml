@@ -49,11 +49,18 @@ jobs:
         run: git diff --exit-code Sources/ConvexKitBindings Sources/ConvexKitFFI 2>&1 | tee -a "$LOG"
 
       - name: Build and test for macOS
-        run: swift test 2>&1 | tee -a "$LOG"
+        run: swift test --manifest-cache none 2>&1 | tee -a "$LOG"
 
-      - name: Build for iOS
+      # Building the tests links them, which building a library doesn't, so
+      # this also checks that the core links for iOS.
+      - name: Build for the iOS simulator
         run: >
-          xcodebuild build -scheme ConvexKitSwiftUI -destination "generic/platform=iOS Simulator"
+          xcodebuild build-for-testing -scheme ConvexKit-Package -destination "generic/platform=iOS Simulator"
+          -derivedDataPath "$RUNNER_TEMP/derived" 2>&1 | tee -a "$LOG"
+
+      - name: Build for iOS devices
+        run: >
+          xcodebuild build -scheme ConvexKitSwiftUI -destination "generic/platform=iOS"
           -derivedDataPath "$RUNNER_TEMP/derived" 2>&1 | tee -a "$LOG"
 
       # Shows on the page of the run, without opening the log.
@@ -82,11 +89,18 @@ jobs:
         run: echo "LOG=$RUNNER_TEMP/build.log" >> "$GITHUB_ENV"
 
       - name: Build and test for macOS
-        run: swift test 2>&1 | tee -a "$LOG"
+        run: swift test --manifest-cache none 2>&1 | tee -a "$LOG"
 
-      - name: Build for iOS
+      # Building the tests links them, which building a library doesn't, so
+      # this also checks that the core links for iOS.
+      - name: Build for the iOS simulator
         run: >
-          xcodebuild build -scheme ConvexKitSwiftUI -destination "generic/platform=iOS Simulator"
+          xcodebuild build-for-testing -scheme ConvexKit-Package -destination "generic/platform=iOS Simulator"
+          -derivedDataPath "$RUNNER_TEMP/derived" 2>&1 | tee -a "$LOG"
+
+      - name: Build for iOS devices
+        run: >
+          xcodebuild build -scheme ConvexKitSwiftUI -destination "generic/platform=iOS"
           -derivedDataPath "$RUNNER_TEMP/derived" 2>&1 | tee -a "$LOG"
 
       - name: Report what failed

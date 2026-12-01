@@ -99,7 +99,8 @@ without an account.
 To work in steps:
 
 ```sh
-scripts/build-rust.sh              # after changing anything in rust/
+scripts/build-rust.sh              # after changing anything in rust/, on Linux
+scripts/build-xcframework.sh       # the same, on a Mac
 scripts/test-backend.sh start      # serves http://127.0.0.1:3210
 CONVEXKIT_TEST_URL=http://127.0.0.1:3210 swift test
 scripts/test-backend.sh stop
@@ -111,13 +112,22 @@ backend.
 ### Apple platforms
 
 On a Mac, `Package.swift` downloads the core as `ConvexKitFFI.xcframework`
-from a release of this repository. To build it yourself, for iOS, the iOS
-simulator and macOS, run `scripts/build-xcframework.sh`. A framework built
-that way, in the root of the repository, is used instead of the released one.
+from a release of this repository (`coreRelease`). To build it yourself, for
+iOS, the iOS simulator and macOS, run `scripts/build-xcframework.sh`. A
+framework built that way, in the root of the repository, is used instead of
+the released one.
 
-The integration tests run on Linux. On a Mac, the Apple workflow builds the
-core and the package, for macOS and iOS, and runs the tests that don't need a
-backend.
+SwiftPM caches what `Package.swift` says, and doesn't look again at whether
+the framework is there until the manifest changes. Run
+`swift package purge-cache` after building or deleting the local framework
+(in Xcode, File › Packages › Reset Package Caches).
+
+`scripts/test.sh` works on a Mac too, where it builds the framework instead of
+the library for Linux, runs the integration tests against the local backend,
+and then runs the offline SwiftUI suites in a second pass (with
+`--manifest-cache none` so the rebuilt framework is always used). The Apple
+workflow builds the core and the package, for macOS and iOS, and runs the tests
+that don't need a backend.
 
 ### Releasing
 
@@ -127,7 +137,8 @@ code don't change it.
 1. After changing anything in `rust/`, push a tag named `ffi-<number>`. The
    Apple workflow builds the framework and publishes it as a release with that
    name, with its checksum in the notes.
-2. Put the tag and the checksum in `Package.swift`.
+2. Put the tag and checksum in `coreRelease` and `coreChecksum` in
+   `Package.swift`.
 3. Tag the package with its version, like `0.1.0`.
 
 ### Working on the fork

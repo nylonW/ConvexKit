@@ -9,13 +9,18 @@
 #   rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios \
 #       aarch64-apple-darwin x86_64-apple-darwin
 #
-# This script has not been run yet: ConvexKit has so far been developed on
-# Linux. Treat it as a starting point.
+# It also regenerates the Swift bindings in Sources/, which have to match the
+# framework. The Apple workflow runs it on every push.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root/rust"
 lib=libconvexkit_ffi.a
+
+# The oldest versions Package.swift supports, so the libraries don't depend on
+# whatever the environment sets, like an Xcode build phase does.
+export IPHONEOS_DEPLOYMENT_TARGET=17.0
+export MACOSX_DEPLOYMENT_TARGET=14.0
 
 for target in aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-darwin x86_64-apple-darwin; do
   cargo build --release --target "$target"
