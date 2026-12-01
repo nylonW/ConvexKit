@@ -42,6 +42,7 @@ let package = Package(
     ],
     products: [
         .library(name: "ConvexKit", targets: ["ConvexKit"]),
+        .executable(name: "convexkit-codegen", targets: ["convexkit-codegen"]),
     ],
     targets: [
         ffi,
@@ -55,9 +56,15 @@ let package = Package(
             name: "ConvexKit",
             dependencies: ["ConvexKitBindings"]
         ),
+        // Writes typed declarations of a deployment's functions.
+        .target(name: "ConvexKitCodegen"),
+        .executableTarget(
+            name: "convexkit-codegen",
+            dependencies: ["ConvexKitCodegen"]
+        ),
         .testTarget(
             name: "ConvexKitTests",
-            dependencies: ["ConvexKit"]
+            dependencies: ["ConvexKit", "ConvexKitCodegen"]
         ),
     ]
 )
