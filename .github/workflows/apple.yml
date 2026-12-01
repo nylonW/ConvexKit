@@ -1,0 +1,67 @@
+# Builds the Rust core for Apple platforms and the whole package on top of
+# it. For a tag named ffi-<number>, the core is also published as a release,
+# for Package.swift to download.
+name: Apple
+
+on:
+  push:
+    branches: [main]
+    tags: ["ffi-*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    # With pipefail, so a step that keeps a log fails when its command does.
+    shell: bash
+
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      LOG: ${{ runner.temp }}/build.log
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Add the Rust targets
+        run: >
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+          aarch64-apple-darwin x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Build the core
+        run: scripts/build-xcframework.sh 2>&1 | tee -a "$LOG"
+
+      # The released core is used with the bindings in the repository, so
+      # they have to be the ones it was built with.
+      - name: Check that the bindings are up to date
+        run: git diff --exit-code Sources/ConvexKitBindings Sources/ConvexKitFFI 2>&1 | tee -a "$LOG"
+
+      - name: Build and test for macOS
+        run: swift test 2>&1 | tee -a "$LOG"
+
+      - name: Build for iOS
+        run: >
+          xcodebuild build -scheme ConvexKitSwiftUI -destination "generic/platform=iOS Simulator"
+          -derivedDataPath "$RUNNER_TEMP/derived" 2>&1 | tee -a "$LOG"
+
+      # Shows on the page of the run, without opening the log.
+      - name: Report what failed
+        if: failure()
+        run: scripts/report-failure.sh "$LOG"
+
+      - name: Publish the core
+        if: startsWith(github.ref, 'refs/tags/ffi-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ditto -c -k --sequesterRsrc --keepParent ConvexKitFFI.xcframework ConvexKitFFI.xcframework.zip
+          checksum="$(swift package compute-checksum ConvexKitFFI.xcframework.zip)"
+          gh release create "$GITHUB_REF_NAME" ConvexKitFFI.xcframework.zip \
+            --title "Rust core $GITHUB_REF_NAME" --latest=false \
+            --notes "The Rust core, for Package.swift to download. Checksum: \`$checksum\`"

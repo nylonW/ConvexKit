@@ -3,3 +3,4 @@
 *.xcframework/
 node_modules/
 .env.local
+rust/.cargo/

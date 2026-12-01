@@ -27,6 +27,21 @@ try await client.mutation(API.messages.send, .init(body: "Hello", channel: "gene
 
 `API` is generated from your deployment. See [Generating the API](#generating-the-api).
 
+ConvexKit is a community project. It isn't made or supported by Convex, Inc.
+
+## Installing
+
+In Xcode, add the package `https://github.com/nylonW/ConvexKit`, or in
+`Package.swift`:
+
+```swift
+.package(url: "https://github.com/nylonW/ConvexKit", from: "0.1.0")
+```
+
+Add the product `ConvexKit` to your target, and `ConvexKitSwiftUI` for the
+property wrappers. It needs iOS 17 or macOS 14. The Rust core comes prebuilt,
+so you don't need Rust to use the package.
+
 ## How it compares to React
 
 | React | ConvexKit |
@@ -64,9 +79,9 @@ show, and mutations are sent once the client reconnects.
   UniFFI. Don't edit them.
 - `TestBackend/` holds the Convex functions the integration tests call.
 
-The core depends on a fork of [convex-rs](https://github.com/get-convex/convex-rs)
-that adds optimistic updates and fixes how the client behaves offline. It's
-expected in `../convex-rs`, on the branch `optimistic-updates`.
+The core depends on [a fork of convex-rs](https://github.com/nylonW/convex-rs/tree/optimistic-updates)
+that adds optimistic updates and fixes how the client behaves offline.
+`rust/Cargo.toml` names the commit of the fork it's built from.
 
 ## Building and testing
 
@@ -95,13 +110,38 @@ backend.
 
 ### Apple platforms
 
-On a Mac, `scripts/build-xcframework.sh` builds the core for iOS, the iOS
-simulator and macOS, and packs it as `ConvexKitFFI.xcframework`, which
-`Package.swift` uses there.
+On a Mac, `Package.swift` downloads the core as `ConvexKitFFI.xcframework`
+from a release of this repository. To build it yourself, for iOS, the iOS
+simulator and macOS, run `scripts/build-xcframework.sh`. A framework built
+that way, in the root of the repository, is used instead of the released one.
 
-Everything in this repository has been built and tested on Linux so far.
-`scripts/build-xcframework.sh` and `Sources/ConvexKitSwiftUI` have not been
-compiled yet, so expect to fix things the first time you build on a Mac.
+The integration tests run on Linux. On a Mac, the Apple workflow builds the
+core and the package, for macOS and iOS, and runs the tests that don't need a
+backend.
+
+### Releasing
+
+The core is released apart from the package, since most changes to the Swift
+code don't change it.
+
+1. After changing anything in `rust/`, push a tag named `ffi-<number>`. The
+   Apple workflow builds the framework and publishes it as a release with that
+   name, with its checksum in the notes.
+2. Put the tag and the checksum in `Package.swift`.
+3. Tag the package with its version, like `0.1.0`.
+
+### Working on the fork
+
+To build the core against a checkout of the fork next to this repository,
+instead of the commit in `rust/Cargo.toml`, create `rust/.cargo/config.toml`:
+
+```toml
+[patch."https://github.com/nylonW/convex-rs"]
+convex = { path = "../../convex-rs" }
+```
+
+Git ignores that file. When the change is pushed to the fork, put its commit
+in `rust/Cargo.toml`.
 
 ## Generating the API
 
