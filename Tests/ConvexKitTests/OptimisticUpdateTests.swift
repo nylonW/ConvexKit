@@ -123,6 +123,18 @@ struct OptimisticUpdateTests {
         #expect(results.elements == [0, 1])
     }
 
+    @Test func anUpdateThatThrowsLeavesNoChanges() async throws {
+        struct Failure: Error {}
+        let results = Recorder(client.subscribe(Functions.count, args))
+        try await results.wait { $0 == 0 }
+        let args = args
+        try await client.mutation(Functions.send, SendArgs(channel: channel, body: "x")) { store in
+            try store.setQuery(Functions.count, args, 500)
+            throw Failure()
+        }
+        #expect(results.elements == [0, 1])
+    }
+
     @Test func theStoreDoesNothingAfterTheUpdateReturns() async throws {
         let escaped = Escaped()
         let results = Recorder(client.subscribe(Functions.count, args))

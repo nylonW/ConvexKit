@@ -155,8 +155,13 @@ public final class ConvexClient: Sendable {
     /// Runs a mutation.
     ///
     /// This returns once the mutation has run and the queries you're
-    /// subscribed to reflect what it wrote. If the client is offline, the
-    /// mutation is sent when it reconnects.
+    /// subscribed to reflect what it wrote: an ``ObservedQuery`` or a
+    /// ``PaginatedQuery`` has changed by then, and a stream from
+    /// ``subscribe(_:_:)`` has the new result in it. If the client is
+    /// offline, the mutation is sent when it reconnects.
+    ///
+    /// Don't block the main thread while waiting for a mutation. Observed
+    /// queries change on the main actor, and the mutation waits for that.
     ///
     /// With an `optimisticUpdate`, query results change right away, without
     /// waiting for the server:
@@ -178,7 +183,8 @@ public final class ConvexClient: Sendable {
     /// The update runs again each time new results arrive while the mutation
     /// is in flight, so it has to give the same outcome when it runs on the
     /// same results. It runs off the main actor and must return quickly. If
-    /// it throws, it's skipped for that run.
+    /// it throws, it's skipped for that run, along with any changes it made
+    /// before it threw.
     @discardableResult
     public func mutation<Args, Output>(
         _ mutation: MutationReference<Args, Output>,
@@ -187,10 +193,20 @@ public final class ConvexClient: Sendable {
     ) async throws -> Output {
         let encodedArgs = try encodeArgs(args, for: mutation.name)
         let update = optimisticUpdate.map { OptimisticUpdate(mutation: mutation.name, update: $0) }
-        let result = try await translatingErrors {
-            try await core.mutation(name: mutation.name, args: encodedArgs, optimisticUpdate: update)
+        let result: Result<FfiValue, any Error>
+        do {
+            result = .success(
+                try await translatingErrors {
+                    try await core.mutation(name: mutation.name, args: encodedArgs, optimisticUpdate: update)
+                })
+        } catch {
+            result = .failure(error)
         }
-        return try ConvexDecoder().decode(Output.self, from: ConvexValue(result))
+        // The core has reported the query results that reflect the mutation,
+        // or the ones without its failed update. The subscriptions that live
+        // on the main actor get them from there, so wait for that too.
+        await bridge.mainActorCaughtUp()
+        return try ConvexDecoder().decode(Output.self, from: ConvexValue(try result.get()))
     }
 
     /// Runs an action.

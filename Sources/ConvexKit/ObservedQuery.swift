@@ -45,14 +45,19 @@ public final class ObservedQuery<Output: Decodable & Sendable> {
         do {
             token = try client.subscription(query, args, handler: .mainActor { [weak self] state in
                 let state = decodeState(state, as: Output.self)
-                return { self?.state = state }
+                return {
+                    // A change that was on its way when the query was
+                    // cancelled comes too late.
+                    guard let self, self.token != nil else { return }
+                    self.state = state
+                }
             })
         } catch {
             state = .failure(error)
         }
     }
 
-    /// Stops updating. The last state stays readable.
+    /// Stops updating, as of now. The last state stays readable.
     public func cancel() {
         token = nil
     }

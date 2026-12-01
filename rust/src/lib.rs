@@ -138,7 +138,10 @@ pub trait FfiOptimisticUpdate: Send + Sync {
     /// `store` only works during the call. It runs on a thread of the
     /// client's runtime, so it must return quickly and must not call back
     /// into the client.
-    fn apply(&self, store: Arc<FfiLocalStore>);
+    ///
+    /// Returns whether to keep the changes it made to `store`. When it
+    /// returns false, they're all taken back.
+    fn apply(&self, store: Arc<FfiLocalStore>) -> bool;
 }
 
 /// Supplies the auth token to connect with.
@@ -302,7 +305,13 @@ impl FfiClient {
                             &name,
                             args,
                             move |store: &mut OptimisticLocalStore<'_>| {
-                                local_store::with_scoped_store(store, |store| update.apply(store))
+                                let _ = store.transaction(|store| {
+                                    local_store::with_scoped_store(store, |store| {
+                                        update.apply(store)
+                                    })
+                                    .then_some(())
+                                    .ok_or(())
+                                });
                             },
                         )
                         .await

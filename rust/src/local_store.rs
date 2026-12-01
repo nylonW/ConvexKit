@@ -44,10 +44,10 @@ struct StorePointer(NonNull<OptimisticLocalStore<'static>>);
 unsafe impl Send for StorePointer {}
 
 /// Calls `apply` with a store for Swift that works until `apply` returns.
-pub(crate) fn with_scoped_store(
+pub(crate) fn with_scoped_store<T>(
     store: &mut OptimisticLocalStore<'_>,
-    apply: impl FnOnce(Arc<FfiLocalStore>),
-) {
+    apply: impl FnOnce(Arc<FfiLocalStore>) -> T,
+) -> T {
     /// Clears the pointer when `apply` is done, even if it panics.
     struct Invalidate(Arc<FfiLocalStore>);
     impl Drop for Invalidate {
@@ -63,7 +63,7 @@ pub(crate) fn with_scoped_store(
     let scoped = Invalidate(Arc::new(FfiLocalStore {
         store: Mutex::new(Some(pointer)),
     }));
-    apply(scoped.0.clone());
+    apply(scoped.0.clone())
 }
 
 impl FfiLocalStore {

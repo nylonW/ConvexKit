@@ -68,6 +68,52 @@ struct ObservedQueryTests {
         #expect(count.value == 0)
     }
 
+    @Test func aChangeOnItsWayWhenItIsCancelledIsDropped() async throws {
+        let count = client.observe(Functions.count, args)
+        // Fed on a thread of the core, so it shows what has arrived while
+        // the main actor is busy.
+        let arrived = Recorder(client.subscribe(Functions.count, args))
+        try await waitUntil { count.value == 0 }
+        try await arrived.wait { $0 == 0 }
+
+        let client = client
+        let channel = channel
+        let mutation = Task.detached {
+            try await client.mutation(Functions.send, SendArgs(channel: channel, body: "hello"))
+        }
+        // The main actor stays busy until the new count has arrived and is
+        // waiting for it. Then the query is cancelled, before the main actor
+        // gets to apply the change.
+        block { arrived.elements.last == 1 }
+        count.cancel()
+        _ = try await mutation.value
+        #expect(count.value == 0)
+    }
+
+    @Test func aMutationReturnsOnceObservedQueriesHaveChanged() async throws {
+        let count = client.observe(Functions.count, args)
+        try await waitUntil { count.value == 0 }
+        let changed = Latch()
+        withObservationTracking {
+            _ = count.value
+        } onChange: {
+            changed.set()
+        }
+
+        let client = client
+        let channel = channel
+        let mutation = Task.detached {
+            try await client.mutation(Functions.send, SendArgs(channel: channel, body: "hello"))
+            return changed.isSet
+        }
+        // The main actor can't apply the change for a while, long after the
+        // server has answered. The mutation has to wait for it.
+        let start = ContinuousClock.now
+        block { ContinuousClock.now - start > .milliseconds(300) }
+        #expect(try await mutation.value)
+        #expect(count.value == 1)
+    }
+
     /// Two queries that always agree on the server must agree in the UI too,
     /// whenever the main actor gets to look at them.
     @Test func queriesChangeTogether() async throws {
@@ -102,6 +148,23 @@ private final class Flag {
     private(set) var isSet = false
     nonisolated init() {}
     nonisolated func set() { Task { @MainActor in isSet = true } }
+}
+
+/// Keeps the calling thread busy until `condition` holds, for ten seconds at
+/// most. Unlike `waitUntil`, it doesn't let anything else run on the actor.
+private func block(until condition: () -> Bool) {
+    let deadline = Date().addingTimeInterval(10)
+    while !condition(), Date() < deadline {
+        Thread.sleep(forTimeInterval: 0.001)
+    }
+}
+
+/// A flag that can be set and read from any thread.
+private final class Latch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
 }
 
 /// Looks at two queries every time either changes, and counts how often the

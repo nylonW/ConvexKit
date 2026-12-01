@@ -258,7 +258,7 @@ typedef void (*UniffiCallbackInterfaceFfiConnectionListenerMethod0)(uint64_t, in
 #endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_FFI_OPTIMISTIC_UPDATE_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_FFI_OPTIMISTIC_UPDATE_METHOD0
-typedef void (*UniffiCallbackInterfaceFfiOptimisticUpdateMethod0)(uint64_t, uint64_t, void* _Nonnull, 
+typedef void (*UniffiCallbackInterfaceFfiOptimisticUpdateMethod0)(uint64_t, uint64_t, int8_t* _Nonnull, 
         RustCallStatus *_Nonnull uniffiCallStatus
     );
 
@@ -413,7 +413,7 @@ void uniffi_convexkit_ffi_fn_init_callback_vtable_ffioptimisticupdate(const Unif
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_FN_METHOD_FFIOPTIMISTICUPDATE_APPLY
 #define UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_FN_METHOD_FFIOPTIMISTICUPDATE_APPLY
-void uniffi_convexkit_ffi_fn_method_ffioptimisticupdate_apply(uint64_t ptr, uint64_t store, RustCallStatus *_Nonnull out_status
+int8_t uniffi_convexkit_ffi_fn_method_ffioptimisticupdate_apply(uint64_t ptr, uint64_t store, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_FN_CLONE_FFIQUERYLISTENER

@@ -122,7 +122,8 @@ public struct ConvexPaginatedQuery<Item: Decodable & Sendable>: DynamicProperty 
     public init<Args: Hashable>(
         _ query: PaginatedQueryReference<Args, Item>, _ args: Args?, initialNumItems: Int
     ) {
-        key = args.map { AnyHashable(Key(name: query.name, args: $0)) }
+        // A different first page size starts the query over, as in React.
+        key = args.map { AnyHashable(Key(name: query.name, args: $0, initialNumItems: initialNumItems)) }
         subscribe = { $0.paginate(query, args, initialNumItems: initialNumItems) }
     }
 
@@ -142,5 +143,7 @@ public struct ConvexPaginatedQuery<Item: Decodable & Sendable>: DynamicProperty 
 private struct Key<Args: Hashable>: Hashable {
     var name: String
     var args: Args
+    /// The size of the first page, for a paginated query.
+    var initialNumItems: Int?
 }
 #endif

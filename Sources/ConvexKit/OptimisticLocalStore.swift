@@ -74,11 +74,15 @@ final class OptimisticUpdate: FfiOptimisticUpdate {
         self.update = update
     }
 
-    func apply(store: FfiLocalStore) {
+    /// Returns whether the update ran through. If it didn't, the core takes
+    /// back whatever it changed before it threw.
+    func apply(store: FfiLocalStore) -> Bool {
         do {
             try update(OptimisticLocalStore(store: store))
+            return true
         } catch {
             warn("The optimistic update of \(mutation) threw, so it was skipped: \(error)")
+            return false
         }
     }
 }

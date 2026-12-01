@@ -1583,8 +1583,11 @@ public protocol FfiOptimisticUpdate: AnyObject, Sendable {
      * `store` only works during the call. It runs on a thread of the
      * client's runtime, so it must return quickly and must not call back
      * into the client.
+     *
+     * Returns whether to keep the changes it made to `store`. When it
+     * returns false, they're all taken back.
      */
-    func apply(store: FfiLocalStore) 
+    func apply(store: FfiLocalStore)  -> Bool
     
 }
 /**
@@ -1650,14 +1653,18 @@ open class FfiOptimisticUpdateImpl: FfiOptimisticUpdate, @unchecked Sendable {
      * `store` only works during the call. It runs on a thread of the
      * client's runtime, so it must return quickly and must not call back
      * into the client.
+     *
+     * Returns whether to keep the changes it made to `store`. When it
+     * returns false, they're all taken back.
      */
-open func apply(store: FfiLocalStore)  {try! rustCall() {
+open func apply(store: FfiLocalStore) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
         uniffiCallStatus in
     uniffi_convexkit_ffi_fn_method_ffioptimisticupdate_apply(
             self.uniffiCloneHandle(),
         FfiConverterTypeFfiLocalStore_lower(store),uniffiCallStatus
     )
-}
+})
 }
     
 
@@ -1691,12 +1698,12 @@ fileprivate struct UniffiCallbackInterfaceFfiOptimisticUpdate {
         apply: { (
             uniffiHandle: UInt64,
             store: UInt64,
-            uniffiOutReturn: UnsafeMutableRawPointer,
+            uniffiOutReturn: UnsafeMutablePointer<Int8>,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
 
-            let makeCall: @Sendable () throws -> () = {
-                () throws -> () in
+            let makeCall: @Sendable () throws -> Bool = {
+                () throws -> Bool in
                 guard let uniffiObj = try? FfiConverterTypeFfiOptimisticUpdate.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
@@ -1706,7 +1713,7 @@ fileprivate struct UniffiCallbackInterfaceFfiOptimisticUpdate {
             }
 
             
-            let writeReturn = { () }
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterBool.lower($0) }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
                 makeCall: makeCall,
@@ -2834,7 +2841,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_convexkit_ffi_checksum_method_fficonnectionlistener_on_state_change() != 52863) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_convexkit_ffi_checksum_method_ffioptimisticupdate_apply() != 25867) {
+    if (uniffi_convexkit_ffi_checksum_method_ffioptimisticupdate_apply() != 9590) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_convexkit_ffi_checksum_method_ffiquerylistener_on_update() != 11407) {

@@ -33,9 +33,35 @@ export const count = query({
   },
 });
 
+// With an author, only that author's messages.
 export const page = query({
+  args: {
+    channel: v.string(),
+    author: v.optional(v.string()),
+    paginationOpts: paginationOptsValidator,
+  },
+  handler: async (ctx, { channel, author, paginationOpts }) => {
+    const messages = ctx.db
+      .query("messages")
+      .withIndex("by_channel", (q) => q.eq("channel", channel));
+    return await (
+      author === undefined
+        ? messages
+        : messages.filter((q) => q.eq(q.field("author"), author))
+    )
+      .order("desc")
+      .paginate(paginationOpts);
+  },
+});
+
+// Fails for the halves of a page the client is splitting, which are the
+// only pages asked for with an end cursor.
+export const unsplittablePage = query({
   args: { channel: v.string(), paginationOpts: paginationOptsValidator },
   handler: async (ctx, { channel, paginationOpts }) => {
+    if (paginationOpts.endCursor != null) {
+      throw new Error("this page can't be split");
+    }
     return await ctx.db
       .query("messages")
       .withIndex("by_channel", (q) => q.eq("channel", channel))

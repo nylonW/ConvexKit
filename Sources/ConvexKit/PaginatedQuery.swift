@@ -85,6 +85,9 @@ public final class PaginatedQuery<Item: Decodable & Sendable> {
     @ObservationIgnored private var splits: [Int: (Int, Int)] = [:]
     @ObservationIgnored private var nextPage = 0
 
+    /// How many pages the results are made of.
+    var pageCount: Int { pages.count }
+
     /// A query that isn't subscribed to anything, and stays loading.
     init() {
         client = nil
@@ -152,16 +155,17 @@ public final class PaginatedQuery<Item: Decodable & Sendable> {
 
     /// A page grows as items are added in its range, without limit. The
     /// server says where to cut one that got too large. Both halves load
-    /// before they replace it, so nothing disappears in between.
+    /// before they replace it, so nothing disappears in between. A half that
+    /// fails replaces it too, so that the failure shows.
     private func splitLargePages() {
         for key in pages {
             guard let subscription = subscriptions[key], case .success(let page) = subscription.state else {
                 continue
             }
             if let (first, second) = splits[key] {
-                guard subscriptions[first]?.state.value != nil, subscriptions[second]?.state.value != nil else {
-                    continue
-                }
+                guard let firstHalf = subscriptions[first], let secondHalf = subscriptions[second],
+                    !firstHalf.state.isLoading, !secondHalf.state.isLoading
+                else { continue }
                 pages.replaceSubrange(pages.firstIndex(of: key).map { $0...$0 }!, with: [first, second])
                 subscriptions[key] = nil
                 splits[key] = nil
@@ -288,8 +292,9 @@ extension OptimisticLocalStore {
     /// Adds `item` at the start of a paginated query's results.
     ///
     /// Use this for a list that shows the newest items first. It does nothing
-    /// until the first page has loaded. With `args`, only paginated queries
-    /// called with those arguments change. Otherwise all of `query` do.
+    /// until the first page has loaded. With `args`, only the paginated
+    /// queries called with exactly those arguments change. Otherwise all of
+    /// `query` do.
     public func insertAtTop<Args, Item: Encodable>(
         of query: PaginatedQueryReference<Args, Item>, matching args: Args? = nil, _ item: Item
     ) throws {
@@ -339,10 +344,11 @@ extension OptimisticLocalStore {
         of name: String, matching args: (some Encodable)?,
         _ update: (_ cursor: String?, _ isDone: Bool, _ items: inout [FfiValue]) throws -> Void
     ) throws {
-        let expected = try args.map { try encodeArgs($0, for: name) } ?? [:]
+        let expected = try args.map { try encodeArgs($0, for: name) }
         for entry in store.getAllQueries(name: name) {
-            guard expected.allSatisfy({ entry.args[$0.key] == $0.value }),
-                case .object(let options)? = entry.args["paginationOpts"],
+            var arguments = entry.args
+            guard case .object(let options)? = arguments.removeValue(forKey: "paginationOpts"),
+                expected == nil || expected == arguments,
                 case .object(var result)? = entry.value,
                 case .array(var items)? = result["page"]
             else { continue }

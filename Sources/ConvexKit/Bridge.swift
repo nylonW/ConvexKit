@@ -27,15 +27,27 @@ final class Bridge: FfiQueryListener, FfiConnectionListener, @unchecked Sendable
     private var connectionListeners: [UInt64: AsyncStream<ConnectionState>.Continuation] = [:]
     private var nextListenerID: UInt64 = 1
     private let mainActorBatches: AsyncStream<MainActorBatch>.Continuation
+    private let mainActorBacklog = Backlog()
+
+    /// Counts the batches the main actor hasn't applied yet.
+    private final class Backlog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+
+        var isEmpty: Bool { lock.withLock { count == 0 } }
+        func add() { lock.withLock { count += 1 } }
+        func remove() { lock.withLock { count -= 1 } }
+    }
 
     init() {
         let (batches, continuation) = AsyncStream<MainActorBatch>.makeStream()
         mainActorBatches = continuation
-        Task { @MainActor in
+        Task { @MainActor [mainActorBacklog] in
             for await batch in batches {
                 for apply in batch {
                     apply()
                 }
+                mainActorBacklog.remove()
             }
         }
     }
@@ -75,7 +87,26 @@ final class Bridge: FfiQueryListener, FfiConnectionListener, @unchecked Sendable
             }
         }
         if !batch.isEmpty {
-            mainActorBatches.yield(batch)
+            yieldToMainActor(batch)
+        }
+    }
+
+    private func yieldToMainActor(_ batch: MainActorBatch) {
+        mainActorBacklog.add()
+        mainActorBatches.yield(batch)
+    }
+
+    /// Waits until the main actor has applied every update the core has
+    /// reported so far.
+    ///
+    /// Returns right away when there's nothing left to apply, as in a
+    /// program that has no subscriptions on the main actor, where the main
+    /// actor may not be running at all.
+    func mainActorCaughtUp() async {
+        guard !mainActorBacklog.isEmpty else { return }
+        // Batches are applied in order, so this one runs after all of those.
+        await withCheckedContinuation { continuation in
+            yieldToMainActor([{ continuation.resume() }])
         }
     }
 

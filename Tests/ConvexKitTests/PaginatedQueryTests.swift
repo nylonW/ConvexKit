@@ -1,4 +1,4 @@
-import ConvexKit
+@testable import ConvexKit
 import Foundation
 import Testing
 
@@ -81,24 +81,48 @@ struct PaginatedQueryTests {
         try await waitUntil { messages.status == .canLoadMore }
         messages.loadMore(2)
         try await waitUntil { messages.status == .exhausted || messages.results.count == 4 }
+        #expect(messages.pageCount == 2)
+
+        let seen = Seen()
+        let watcher = Task { @MainActor in
+            while !Task.isCancelled {
+                seen.record(messages.results.map(\.body))
+                try await Task.sleep(for: .milliseconds(1))
+            }
+        }
+        defer { watcher.cancel() }
 
         // The first page takes in everything new, so it grows well past
         // twice its size, which is when it gets split.
         for batch in [5...9, 10...14, 15...20] {
             try await send(batch)
         }
-        try await waitUntil { messages.results.count == 20 }
-        // Give the split time to finish, and check after every change that
-        // nothing is missing or shown twice.
-        for _ in 0..<40 {
-            #expect(messages.results.map(\.body) == bodies(1...20))
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitUntil { messages.results.count == 20 && messages.pageCount > 2 }
+        try await Task.sleep(for: .milliseconds(200))
+        // Whenever the list was looked at, while its pages were replaced by
+        // their halves, nothing was missing or there twice.
+        #expect(seen.values.count >= 4)
+        #expect(seen.values.allSatisfy { $0 == Array(bodies(1...20).suffix($0.count)) })
 
         // Still live after the split.
         try await send(21...21)
         try await waitUntil { messages.results.count == 21 }
         #expect(messages.results.map(\.body) == bodies(1...21))
+    }
+
+    @Test func aHalfOfASplitPageThatFailsShowsItsError() async throws {
+        let unsplittable = PaginatedQueryReference<ChannelArgs, Message>("messages:unsplittablePage")
+        try await send(1...2)
+        let messages = client.paginate(unsplittable, args, initialNumItems: 2)
+        try await waitUntil { !messages.isLoading }
+        #expect(messages.error == nil)
+
+        // The page grows past twice its size, so the client asks for its
+        // halves, which this query refuses to return.
+        try await send(3...12)
+        try await waitUntil { messages.error != nil }
+        let error = try #require(messages.error as? ConvexFunctionError)
+        #expect(error.message.contains("this page can't be split"))
     }
 
     @Test func aSkippedQueryStaysLoading() async throws {
@@ -145,6 +169,44 @@ struct PaginatedQueryTests {
         #expect(!seen.values.contains { $0.contains("made up") && $0.contains("4") })
         // The other channel's list was left alone.
         #expect(other.results.isEmpty)
+    }
+
+    @Test func matchingArgumentsLeavesQueriesWithMoreArgumentsAlone() async throws {
+        struct AuthorArgs: Codable, Hashable, Sendable {
+            var channel: String
+            var author: String?
+        }
+        let page = PaginatedQueryReference<AuthorArgs, Message>("messages:page")
+        try await client.mutation(Functions.send, SendArgs(channel: channel, body: "1", author: "ada"))
+        let everyone = client.paginate(page, AuthorArgs(channel: channel), initialNumItems: 5)
+        let ada = client.paginate(page, AuthorArgs(channel: channel, author: "ada"), initialNumItems: 5)
+        try await waitUntil { everyone.status == .exhausted && ada.status == .exhausted }
+
+        // Both lists, as they were at the same moment.
+        let seen = Seen()
+        let watcher = Task { @MainActor in
+            while !Task.isCancelled {
+                seen.record(everyone.results.map(\.body) + ["|"] + ada.results.map(\.body))
+                try await Task.sleep(for: .milliseconds(1))
+            }
+        }
+        defer { watcher.cancel() }
+
+        // The mutation fails, so the update is all that happens.
+        let channel = channel
+        let update: @Sendable (OptimisticLocalStore) throws -> Void = { store in
+            try store.insertAtTop(
+                of: page, matching: AuthorArgs(channel: channel), .placeholder(channel: channel, body: "made up"))
+        }
+        await #expect(throws: ConvexError.self) {
+            try await client.mutation(
+                Functions.sendForbidden, SendArgs(channel: channel, body: "x"), optimisticUpdate: update)
+        }
+        // The arguments without an author are those of the first list only,
+        // even though the second list's include them.
+        try await waitUntil { seen.values.contains { $0.first == "made up" } }
+        #expect(seen.values.contains(["made up", "1", "|", "1"]))
+        #expect(!seen.values.contains { $0.filter { $0 == "made up" }.count > 1 })
     }
 
     @Test func anOptimisticUpdateChangesItemsInEveryPage() async throws {

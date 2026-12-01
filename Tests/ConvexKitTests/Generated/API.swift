@@ -37,6 +37,9 @@ public enum API {
         /// The paginated query `messages:typedPage`.
         public static let typedPage = PaginatedQueryReference<TypedPageArgs, API.Doc.messages>("messages:typedPage")
 
+        /// The paginated query `messages:unsplittablePage`.
+        public static let unsplittablePage = PaginatedQueryReference<UnsplittablePageArgs, ConvexValue>("messages:unsplittablePage")
+
         public struct CountArgs: Codable, Hashable, Sendable {
             public var channel: String
 
@@ -54,9 +57,11 @@ public enum API {
         }
 
         public struct PageArgs: Codable, Hashable, Sendable {
+            public var author: String?
             public var channel: String
 
-            public init(channel: String) {
+            public init(author: String? = nil, channel: String) {
+                self.author = author
                 self.channel = channel
             }
         }
@@ -112,6 +117,14 @@ public enum API {
         }
 
         public struct TypedPageArgs: Codable, Hashable, Sendable {
+            public var channel: String
+
+            public init(channel: String) {
+                self.channel = channel
+            }
+        }
+
+        public struct UnsplittablePageArgs: Codable, Hashable, Sendable {
             public var channel: String
 
             public init(channel: String) {
