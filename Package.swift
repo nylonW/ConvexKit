@@ -56,6 +56,7 @@ let package = Package(
         .library(name: "ConvexKitSwiftUI", targets: ["ConvexKitSwiftUI"]),
         .library(name: "ConvexKitAgent", targets: ["ConvexKitAgent"]),
         .executable(name: "convexkit-codegen", targets: ["convexkit-codegen"]),
+        .plugin(name: "ConvexKitCodegenPlugin", targets: ["ConvexKitCodegenPlugin"]),
     ],
     targets: [
         ffi,
@@ -84,6 +85,19 @@ let package = Package(
         .executableTarget(
             name: "convexkit-codegen",
             dependencies: ["ConvexKitCodegen"]
+        ),
+        .plugin(
+            name: "ConvexKitCodegenPlugin",
+            capability: .command(
+                intent: .custom(
+                    verb: "convexkit-codegen",
+                    description: "Regenerates typed Swift Convex API declarations from a Convex function spec."
+                ),
+                permissions: [
+                    .writeToPackageDirectory(reason: "Writes the generated Swift API declarations file.")
+                ]
+            ),
+            dependencies: ["convexkit-codegen"]
         ),
         .testTarget(
             name: "ConvexKitTests",

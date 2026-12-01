@@ -23,16 +23,85 @@ import Foundation
 /// A query that takes `paginationOpts` gets a `PaginatedQueryReference`. Its
 /// argument type leaves `paginationOpts` out, since the client fills that
 /// in, and its item type comes from the `page` field of what it returns.
+/// Optional configuration loaded from a JSON file (`--config`) to customize
+/// code generation, type overrides, and agent streaming queries.
+public struct CodegenConfig: Codable, Hashable, Sendable {
+    public var namespace: String?
+    public var accessLevel: String?
+    public var extraImports: [String]?
+    /// Maps a Convex function name (e.g. `"messages:list"` or `"chat:page"`)
+    /// to an explicit Swift return type (or item type for paginated queries).
+    public var returnTypeOverrides: [String: String]?
+    /// Convex function names explicitly emitted as `AgentMessageQueryReference`.
+    public var agentMessageQueries: [String]?
+    /// Automatically emit `AgentMessageQueryReference` for paginated queries
+    /// that also accept `streamArgs`. Defaults to `true`.
+    public var autoDetectAgentQueries: Bool?
+
+    public init(
+        namespace: String? = nil,
+        accessLevel: String? = nil,
+        extraImports: [String]? = nil,
+        returnTypeOverrides: [String: String]? = nil,
+        agentMessageQueries: [String]? = nil,
+        autoDetectAgentQueries: Bool? = nil
+    ) {
+        self.namespace = namespace
+        self.accessLevel = accessLevel
+        self.extraImports = extraImports
+        self.returnTypeOverrides = returnTypeOverrides
+        self.agentMessageQueries = agentMessageQueries
+        self.autoDetectAgentQueries = autoDetectAgentQueries
+    }
+
+    public init(json: Data) throws {
+        self = try JSONDecoder().decode(CodegenConfig.self, from: json)
+    }
+}
+
 public struct Generator {
     /// The name of the enum everything is nested in.
     public var namespace = "API"
     /// The access level of the generated declarations.
     public var accessLevel = "public"
+    /// Extra Swift modules to import in the generated file (for custom override types).
+    public var extraImports: [String] = []
+    /// Maps Convex function names (e.g. `"messages:list"`) to custom Swift
+    /// return types (or item types for paginated queries).
+    public var returnTypeOverrides: [String: String] = [:]
+    /// Convex function names explicitly emitted as `AgentMessageQueryReference`.
+    public var agentMessageQueries: Set<String> = []
+    /// Automatically detect paginated queries accepting `streamArgs` and emit
+    /// `AgentMessageQueryReference`.
+    public var autoDetectAgentQueries = true
 
     public init() {}
 
+    public mutating func apply(_ config: CodegenConfig) {
+        if let namespace = config.namespace { self.namespace = namespace }
+        if let accessLevel = config.accessLevel { self.accessLevel = accessLevel }
+        if let extraImports = config.extraImports { self.extraImports.append(contentsOf: extraImports) }
+        if let overrides = config.returnTypeOverrides {
+            for (key, value) in overrides {
+                self.returnTypeOverrides[key] = value
+            }
+        }
+        if let agentQueries = config.agentMessageQueries {
+            self.agentMessageQueries.formUnion(agentQueries)
+        }
+        if let autoDetect = config.autoDetectAgentQueries {
+            self.autoDetectAgentQueries = autoDetect
+        }
+    }
+
     public func generate(_ spec: FunctionSpec) -> String {
-        var builder = Builder(namespace: namespace)
+        var builder = Builder(
+            namespace: namespace,
+            extraImports: extraImports,
+            returnTypeOverrides: returnTypeOverrides,
+            agentMessageQueries: agentMessageQueries,
+            autoDetectAgentQueries: autoDetectAgentQueries
+        )
         return builder.build(spec, accessLevel: accessLevel)
     }
 }
@@ -85,7 +154,7 @@ private struct FunctionReference {
     var kind: String
     var name: String
     var args: String
-    var output: String
+    var output: String?
 }
 
 private final class Module {
@@ -99,13 +168,28 @@ private final class Module {
 
 private struct Builder {
     let namespace: String
+    let extraImports: [String]
+    let returnTypeOverrides: [String: String]
+    let agentMessageQueries: Set<String>
+    let autoDetectAgentQueries: Bool
     var tables: Set<String> = []
     /// The document type of each table, with the validator it was made from.
     var documents: [String: Validator] = [:]
     var documentScope = Scope()
+    var usesAgentModule = false
 
-    init(namespace: String) {
+    init(
+        namespace: String,
+        extraImports: [String],
+        returnTypeOverrides: [String: String],
+        agentMessageQueries: Set<String>,
+        autoDetectAgentQueries: Bool
+    ) {
         self.namespace = namespace
+        self.extraImports = extraImports
+        self.returnTypeOverrides = returnTypeOverrides
+        self.agentMessageQueries = agentMessageQueries
+        self.autoDetectAgentQueries = autoDetectAgentQueries
     }
 
     mutating func build(_ spec: FunctionSpec, accessLevel: String) -> String {
@@ -122,6 +206,7 @@ private struct Builder {
             var path = String(function.identifier[..<colon])
             let export = String(function.identifier[function.identifier.index(after: colon)...])
             if path.hasSuffix(".js") { path.removeLast(3) }
+            let functionName = "\(path):\(export)"
 
             var module = root
             for component in path.split(separator: "/").map(String.init) {
@@ -142,6 +227,17 @@ private struct Builder {
             let isPaginated = kind == "QueryReference" && argumentFields?.contains(where: Self.isPaginationOptions) == true
             if isPaginated { argumentFields?.removeAll(where: Self.isPaginationOptions) }
 
+            let returnOverride = returnTypeOverrides[functionName]
+            let hasStreamArgs = argumentFields?.contains(where: Self.isStreamArgs) == true
+            let isAgentQuery =
+                isPaginated
+                && (agentMessageQueries.contains(functionName)
+                    || (autoDetectAgentQueries && hasStreamArgs && returnOverride == nil))
+            if isAgentQuery {
+                argumentFields?.removeAll(where: Self.isStreamArgs)
+                usesAgentModule = true
+            }
+
             let args: String
             switch argumentFields {
             case let fields? where fields.isEmpty:
@@ -152,9 +248,16 @@ private struct Builder {
                 args = "[String: ConvexValue]"
             }
 
-            let output: String
-            if isPaginated {
-                if case .object(let fields)? = function.returns,
+            let resolvedKind: String
+            let output: String?
+            if isAgentQuery {
+                resolvedKind = "AgentMessageQueryReference"
+                output = nil
+            } else if isPaginated {
+                resolvedKind = "PaginatedQueryReference"
+                if let returnOverride {
+                    output = returnOverride
+                } else if case .object(let fields)? = function.returns,
                     case .array(let item)? = fields.first(where: { $0.name == "page" })?.validator
                 {
                     output = type(for: item, named: "\(typeName)Item", in: &module.scope).name
@@ -162,15 +265,17 @@ private struct Builder {
                     output = "ConvexValue"
                 }
             } else {
+                resolvedKind = kind
                 output =
-                    function.returns.map { type(for: $0, named: "\(typeName)Result", in: &module.scope).name }
+                    returnOverride
+                    ?? function.returns.map { type(for: $0, named: "\(typeName)Result", in: &module.scope).name }
                     ?? "ConvexValue"
             }
             module.functions.append(
                 FunctionReference(
                     member: module.members.unique(SwiftNames.memberName(export)),
-                    kind: isPaginated ? "PaginatedQueryReference" : kind,
-                    name: "\(path):\(export)",
+                    kind: resolvedKind,
+                    name: functionName,
                     args: args,
                     output: output))
         }
@@ -184,6 +289,15 @@ private struct Builder {
         writer.line("//     convexkit-codegen --spec function-spec.json --output <this file>")
         writer.line()
         writer.line("import ConvexKit")
+        var additionalImports = Set(extraImports)
+        if usesAgentModule {
+            additionalImports.insert("ConvexKitAgent")
+        }
+        additionalImports.remove("ConvexKit")
+        additionalImports.remove("Foundation")
+        for moduleName in additionalImports.sorted() {
+            writer.line("import \(moduleName)")
+        }
         writer.line("import Foundation")
         writer.line()
         writer.block("\(accessLevel) enum \(namespace)") { writer in
@@ -217,6 +331,16 @@ private struct Builder {
         guard field.name == "paginationOpts", case .object(let options) = field.validator else { return false }
         let names = Set(options.map(\.name))
         return names.isSuperset(of: ["numItems", "cursor"])
+    }
+
+    /// Whether a field is the `streamArgs` argument of a `@convex-dev/agent`
+    /// streaming message query.
+    private static func isStreamArgs(_ field: Validator.Field) -> Bool {
+        guard field.name == "streamArgs" else { return false }
+        switch field.validator {
+        case .any, .object, .union: return true
+        default: return false
+        }
     }
 
     private mutating func type(
@@ -375,13 +499,17 @@ private struct Builder {
     private func write(_ module: Module, to writer: inout Writer) {
         for function in module.functions {
             writer.separator()
-            let kind =
-                function.kind == "PaginatedQueryReference"
-                ? "paginated query" : function.kind.dropLast("Reference".count).lowercased()
+            let kind: String
+            switch function.kind {
+            case "PaginatedQueryReference": kind = "paginated query"
+            case "AgentMessageQueryReference": kind = "agent message query"
+            default: kind = function.kind.dropLast("Reference".count).lowercased()
+            }
             writer.line("/// The \(kind) `\(function.name)`.")
+            let genericArgs = function.output.map { "\(function.args), \($0)" } ?? function.args
             writer.line(
                 "\(writer.accessLevel) static let \(function.member) = "
-                    + "\(function.kind)<\(function.args), \(function.output)>(\(SwiftNames.literal(function.name)))")
+                    + "\(function.kind)<\(genericArgs)>(\(SwiftNames.literal(function.name)))")
         }
         for declaration in module.scope.declarations {
             writer.separator()

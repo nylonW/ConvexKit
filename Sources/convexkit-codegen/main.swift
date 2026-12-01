@@ -4,12 +4,22 @@ import Foundation
 let usage = """
     Generates Swift declarations for the functions of a Convex deployment.
 
-    usage: convexkit-codegen [--spec <file>] [--output <file>] [--namespace <name>] [--access-level <level>]
+    usage: convexkit-codegen [--spec <file>] [--output <file>] [--config <file>]
+                             [--namespace <name>] [--access-level <level>]
+                             [--return-type <function=SwiftType>]...
+                             [--import <Module>]...
+                             [--agent-query <function>]...
+                             [--no-agent-detection]
 
-      --spec <file>           The output of `npx convex function-spec`. Read from standard input if left out.
-      --output <file>         Where to write the Swift code. Written to standard output if left out.
-      --namespace <name>      The enum everything is nested in. Defaults to API.
-      --access-level <level>  public, package or internal. Defaults to public.
+      --spec <file>                 The output of `npx convex function-spec`. Read from standard input if left out.
+      --output <file>               Where to write the Swift code. Written to standard output if left out.
+      --config <file>               Optional JSON configuration file (`CodegenConfig`).
+      --namespace <name>            The enum everything is nested in. Defaults to API.
+      --access-level <level>        public, package or internal. Defaults to public.
+      --return-type <fn=Type>       Override the Swift return type (or paginated item type) of `fn` (repeatable).
+      --import <Module>             Add an extra `import <Module>` to the generated file (repeatable).
+      --agent-query <fn>            Emit `AgentMessageQueryReference` for `fn` (repeatable).
+      --no-agent-detection          Disable automatic `AgentMessageQueryReference` detection for `streamArgs` queries.
     """
 
 func fail(_ message: String) -> Never {
@@ -19,7 +29,13 @@ func fail(_ message: String) -> Never {
 
 var specPath: String?
 var outputPath: String?
-var generator = Generator()
+var configPath: String?
+var namespaceOverride: String?
+var accessLevelOverride: String?
+var returnTypeOverrides: [String: String] = [:]
+var extraImports: [String] = []
+var agentQueries: [String] = []
+var disableAgentDetection = false
 
 var arguments = CommandLine.arguments.dropFirst().makeIterator()
 while let argument = arguments.next() {
@@ -30,18 +46,56 @@ while let argument = arguments.next() {
     switch argument {
     case "--spec": specPath = value()
     case "--output": outputPath = value()
-    case "--namespace": generator.namespace = value()
+    case "--config": configPath = value()
+    case "--namespace": namespaceOverride = value()
     case "--access-level":
-        generator.accessLevel = value()
-        guard ["public", "package", "internal"].contains(generator.accessLevel) else {
+        let level = value()
+        guard ["public", "package", "internal"].contains(level) else {
             fail("The access level has to be public, package or internal.")
         }
+        accessLevelOverride = level
+    case "--return-type":
+        let raw = value()
+        guard let eq = raw.firstIndex(of: "="), eq != raw.startIndex, raw.index(after: eq) != raw.endIndex else {
+            fail("--return-type expects <function=SwiftType>, got \(raw).")
+        }
+        let fn = String(raw[..<eq])
+        let swiftType = String(raw[raw.index(after: eq)...])
+        returnTypeOverrides[fn] = swiftType
+    case "--import":
+        extraImports.append(value())
+    case "--agent-query":
+        agentQueries.append(value())
+    case "--no-agent-detection":
+        disableAgentDetection = true
     case "--help", "-h":
         print(usage)
         exit(0)
     default:
         fail("Unknown argument \(argument).\n\n\(usage)")
     }
+}
+
+var generator = Generator()
+if let configPath {
+    guard let configData = FileManager.default.contents(atPath: configPath) else {
+        fail("Can't read config file \(configPath).")
+    }
+    do {
+        generator.apply(try CodegenConfig(json: configData))
+    } catch {
+        fail("Invalid config file \(configPath): \(error)")
+    }
+}
+if let namespaceOverride { generator.namespace = namespaceOverride }
+if let accessLevelOverride { generator.accessLevel = accessLevelOverride }
+generator.extraImports.append(contentsOf: extraImports)
+for (fn, type) in returnTypeOverrides {
+    generator.returnTypeOverrides[fn] = type
+}
+generator.agentMessageQueries.formUnion(agentQueries)
+if disableAgentDetection {
+    generator.autoDetectAgentQueries = false
 }
 
 let json: Data

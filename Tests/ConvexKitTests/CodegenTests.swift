@@ -136,4 +136,66 @@ import Testing
     @Test func somethingThatIsntASpecIsRejected() {
         #expect(throws: (any Error).self) { try FunctionSpec(json: Data("[]".utf8)) }
     }
+
+    @Test func paginatedStreamArgsQueryGeneratesAgentMessageQueryReference() throws {
+        let code = try generate(
+            #"""
+            {"identifier": "chat.js:listMessages", "functionType": "Query", "visibility": {"kind": "public"},
+             "args": {"type": "object", "value": {
+                "threadId": {"fieldType": {"type": "string"}, "optional": false},
+                "paginationOpts": {"fieldType": {"type": "object", "value": {
+                    "numItems": {"fieldType": {"type": "number"}, "optional": false},
+                    "cursor": {"fieldType": {"type": "union", "value": [{"type": "string"}, {"type": "null"}]}, "optional": false}
+                }}, "optional": false},
+                "streamArgs": {"fieldType": {"type": "any"}, "optional": true}
+             }},
+             "returns": {"type": "any"}}
+            """#)
+        #expect(code.contains("import ConvexKitAgent"))
+        #expect(code.contains(#"public static let listMessages = AgentMessageQueryReference<ListMessagesArgs>("chat:listMessages")"#))
+        #expect(code.contains("public var threadId: String"))
+        #expect(!code.contains("paginationOpts"))
+        #expect(!code.contains("streamArgs"))
+    }
+
+    @Test func codegenConfigAppliesReturnTypeOverridesAndExtraImports() throws {
+        let configJSON = Data(#"""
+        {
+          "namespace": "CustomAPI",
+          "accessLevel": "internal",
+          "extraImports": ["MyDomain"],
+          "returnTypeOverrides": {
+            "chat:listMessages": "CustomMessage",
+            "profile:get": "UserProfile"
+          }
+        }
+        """#.utf8)
+        let config = try CodegenConfig(json: configJSON)
+        var generator = Generator()
+        generator.apply(config)
+
+        let spec = try FunctionSpec(json: Data(#"""
+        {"functions": [
+          {"identifier": "chat.js:listMessages", "functionType": "Query", "visibility": {"kind": "public"},
+           "args": {"type": "object", "value": {
+              "threadId": {"fieldType": {"type": "string"}, "optional": false},
+              "paginationOpts": {"fieldType": {"type": "object", "value": {
+                  "numItems": {"fieldType": {"type": "number"}, "optional": false},
+                  "cursor": {"fieldType": {"type": "union", "value": [{"type": "string"}, {"type": "null"}]}, "optional": false}
+              }}, "optional": false},
+              "streamArgs": {"fieldType": {"type": "any"}, "optional": true}
+           }},
+           "returns": {"type": "any"}},
+          {"identifier": "profile.js:get", "functionType": "Query", "visibility": {"kind": "public"},
+           "args": {"type": "object", "value": {}},
+           "returns": {"type": "any"}}
+        ]}
+        """#.utf8))
+
+        let code = generator.generate(spec)
+        #expect(code.contains("import MyDomain"))
+        #expect(code.contains("internal enum CustomAPI"))
+        #expect(code.contains(#"internal static let listMessages = PaginatedQueryReference<ListMessagesArgs, CustomMessage>("chat:listMessages")"#))
+        #expect(code.contains(#"internal static let get = QueryReference<NoArgs, UserProfile>("profile:get")"#))
+    }
 }
