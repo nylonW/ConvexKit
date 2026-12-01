@@ -1,6 +1,9 @@
 # Builds the Rust core for Apple platforms and the whole package on top of
 # it. For a tag named ffi-<number>, the core is also published as a release,
 # for Package.swift to download.
+#
+# A second job builds the package the way an app gets it, with the released
+# core that Package.swift names.
 name: Apple
 
 on:
@@ -23,7 +26,7 @@ jobs:
     # to get than the arm64 ones.
     runs-on: macos-15-intel
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Choose where the build log goes
         run: echo "LOG=$RUNNER_TEMP/build.log" >> "$GITHUB_ENV"
@@ -68,3 +71,24 @@ jobs:
           gh release create "$GITHUB_REF_NAME" ConvexKitFFI.xcframework.zip \
             --title "Rust core $GITHUB_REF_NAME" --latest=false \
             --notes "The Rust core, for Package.swift to download. Checksum: \`$checksum\`"
+
+  released-core:
+    if: github.ref_type != 'tag'
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Choose where the build log goes
+        run: echo "LOG=$RUNNER_TEMP/build.log" >> "$GITHUB_ENV"
+
+      - name: Build and test for macOS
+        run: swift test 2>&1 | tee -a "$LOG"
+
+      - name: Build for iOS
+        run: >
+          xcodebuild build -scheme ConvexKitSwiftUI -destination "generic/platform=iOS Simulator"
+          -derivedDataPath "$RUNNER_TEMP/derived" 2>&1 | tee -a "$LOG"
+
+      - name: Report what failed
+        if: failure()
+        run: scripts/report-failure.sh "$LOG"

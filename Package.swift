@@ -1,16 +1,28 @@
 // swift-tools-version: 6.0
+import Foundation
 import PackageDescription
 
 // The Rust core, as a C module.
 //
-// On Apple platforms it comes prebuilt, as an XCFramework made by
-// scripts/build-xcframework.sh. Elsewhere it's the static library that
-// scripts/build-rust.sh builds for this machine.
+// On Apple platforms it comes prebuilt, as an XCFramework: the one in a
+// release of this repository, or one built here by
+// scripts/build-xcframework.sh, if there is one. Elsewhere it's the static
+// library that scripts/build-rust.sh builds for this machine.
 #if os(macOS)
-let ffi: Target = .binaryTarget(
-    name: "ConvexKitFFI",
-    path: "ConvexKitFFI.xcframework"
-)
+/// The release that has the core, and the checksum of its archive. See
+/// "Releasing" in the README.
+let coreRelease = "ffi-1"
+let coreChecksum = "e87f606bf90f6994b64824ccc20ae5ccb16e6172b6f3d8ca6adba3f3cf71aaf9"
+
+let localCore = "ConvexKitFFI.xcframework"
+let ffi: Target =
+    FileManager.default.fileExists(atPath: "\(Context.packageDirectory)/\(localCore)")
+    ? .binaryTarget(name: "ConvexKitFFI", path: localCore)
+    : .binaryTarget(
+        name: "ConvexKitFFI",
+        url: "https://github.com/nylonW/ConvexKit/releases/download/\(coreRelease)/ConvexKitFFI.xcframework.zip",
+        checksum: coreChecksum
+    )
 #else
 let rustLibraries =
     Context.environment["CONVEXKIT_RUST_LIB_DIR"]
