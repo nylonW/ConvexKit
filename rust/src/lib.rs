@@ -22,11 +22,11 @@ use std::{
 use convex::{
     AuthTokenFetcher,
     AuthenticationToken,
+    ConnectionStatus,
     ConvexClient,
     ConvexClientBuilder,
     FunctionResult,
     OptimisticLocalStore,
-    WebSocketState,
 };
 use tokio::{
     runtime::{
@@ -123,10 +123,30 @@ pub trait FfiQueryListener: Send + Sync {
     fn on_update(&self, updates: Vec<FfiQueryUpdate>);
 }
 
+/// Detailed status of the WebSocket connection reported across FFI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct FfiConnectionStatus {
+    pub is_websocket_connected: bool,
+    pub connection_retries: u32,
+    pub has_ever_connected: bool,
+    pub is_paused: bool,
+}
+
+impl From<ConnectionStatus> for FfiConnectionStatus {
+    fn from(status: ConnectionStatus) -> Self {
+        Self {
+            is_websocket_connected: status.is_connected,
+            connection_retries: status.connection_retries,
+            has_ever_connected: status.has_ever_connected,
+            is_paused: status.is_paused,
+        }
+    }
+}
+
 /// Receives changes to the state of the WebSocket connection.
 #[uniffi::export(with_foreign)]
 pub trait FfiConnectionListener: Send + Sync {
-    fn on_state_change(&self, connected: bool);
+    fn on_state_change(&self, status: FfiConnectionStatus);
 }
 
 /// The optimistic update of one mutation.
@@ -217,19 +237,19 @@ impl FfiClient {
             .build()
             .map_err(FfiError::client)?;
 
-        let (state_sender, mut state_receiver) = mpsc::channel(64);
+        let (status_sender, mut status_receiver) = mpsc::channel(64);
         let client = runtime
             .block_on(
                 ConvexClientBuilder::new(&deployment_url)
                     .with_client_id(&client_id)
-                    .with_on_state_change(state_sender)
+                    .with_on_connection_status(status_sender)
                     .build(),
             )
             .map_err(FfiError::client)?;
 
         runtime.spawn(async move {
-            while let Some(state) = state_receiver.recv().await {
-                connection_listener.on_state_change(matches!(state, WebSocketState::Connected));
+            while let Some(status) = status_receiver.recv().await {
+                connection_listener.on_state_change(status.into());
             }
         });
 
@@ -345,6 +365,21 @@ impl FfiClient {
             function_result(result)
         })
         .await
+    }
+
+    /// Forces an immediate WebSocket reconnect (cancelling any backoff delay).
+    pub fn reconnect(&self, reason: String) {
+        self.client.reconnect(reason);
+    }
+
+    /// Closes the WebSocket and pauses reconnect attempts until [`resume`](Self::resume).
+    pub fn pause(&self) {
+        self.client.pause();
+    }
+
+    /// Resumes the WebSocket connection after [`pause`](Self::pause).
+    pub fn resume(&self) {
+        self.client.resume();
     }
 
     /// Authenticates with a fixed ID token, or signs out with `None`.

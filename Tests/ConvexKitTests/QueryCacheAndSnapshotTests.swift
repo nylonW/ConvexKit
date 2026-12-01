@@ -217,6 +217,7 @@ struct QueryCacheIntegrationTests {
         try await client1.mutation(Functions.send, SendArgs(channel: channel, body: "first"))
         let q1 = client1.observe(Functions.count, args, persist: true)
         try await waitUntil { q1.value == 1 }
+        q1.cancel()
         store1.flush()
 
         // Write a second message while app is "closed".

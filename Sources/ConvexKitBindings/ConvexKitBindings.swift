@@ -493,6 +493,22 @@ private let UNIFFI_CALLBACK_UNEXPECTED_ERROR: Int32 = 2
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
+    typealias FfiType = UInt32
+    typealias SwiftType = UInt32
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt32 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
     typealias FfiType = UInt64
     typealias SwiftType = UInt64
@@ -892,9 +908,24 @@ public protocol FfiClientProtocol: AnyObject, Sendable {
     func mutation(name: String, args: [String: FfiValue], optimisticUpdate: FfiOptimisticUpdate?) async throws  -> FfiValue
     
     /**
+     * Closes the WebSocket and pauses reconnect attempts until [`resume`](Self::resume).
+     */
+    func pause() 
+    
+    /**
      * Fetches the result of the query `name` called with `args` once.
      */
     func query(name: String, args: [String: FfiValue]) async throws  -> FfiValue
+    
+    /**
+     * Forces an immediate WebSocket reconnect (cancelling any backoff delay).
+     */
+    func reconnect(reason: String) 
+    
+    /**
+     * Resumes the WebSocket connection after [`pause`](Self::pause).
+     */
+    func resume() 
     
     /**
      * Authenticates with a fixed ID token, or signs out with `None`.
@@ -1044,6 +1075,17 @@ open func mutation(name: String, args: [String: FfiValue], optimisticUpdate: Ffi
 }
     
     /**
+     * Closes the WebSocket and pauses reconnect attempts until [`resume`](Self::resume).
+     */
+open func pause()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_convexkit_ffi_fn_method_fficlient_pause(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
+}
+    
+    /**
      * Fetches the result of the query `name` called with `args` once.
      */
 open func query(name: String, args: [String: FfiValue])async throws  -> FfiValue  {
@@ -1060,6 +1102,29 @@ open func query(name: String, args: [String: FfiValue])async throws  -> FfiValue
             liftFunc: FfiConverterTypeFfiValue_lift,
             errorHandler: FfiConverterTypeFfiError_lift
         )
+}
+    
+    /**
+     * Forces an immediate WebSocket reconnect (cancelling any backoff delay).
+     */
+open func reconnect(reason: String)  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_convexkit_ffi_fn_method_fficlient_reconnect(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(reason),uniffiCallStatus
+    )
+}
+}
+    
+    /**
+     * Resumes the WebSocket connection after [`pause`](Self::pause).
+     */
+open func resume()  {try! rustCall() {
+        uniffiCallStatus in
+    uniffi_convexkit_ffi_fn_method_fficlient_resume(
+            self.uniffiCloneHandle(),uniffiCallStatus
+    )
+}
 }
     
     /**
@@ -1193,7 +1258,7 @@ public func FfiConverterTypeFfiClient_lift(_ handle: UInt64) throws -> FfiClient
  */
 public protocol FfiConnectionListener: AnyObject, Sendable {
     
-    func onStateChange(connected: Bool) 
+    func onStateChange(status: FfiConnectionStatus) 
     
 }
 /**
@@ -1252,11 +1317,11 @@ open class FfiConnectionListenerImpl: FfiConnectionListener, @unchecked Sendable
     
 
     
-open func onStateChange(connected: Bool)  {try! rustCall() {
+open func onStateChange(status: FfiConnectionStatus)  {try! rustCall() {
         uniffiCallStatus in
     uniffi_convexkit_ffi_fn_method_fficonnectionlistener_on_state_change(
             self.uniffiCloneHandle(),
-        FfiConverterBool.lower(connected),uniffiCallStatus
+        FfiConverterTypeFfiConnectionStatus_lower(status),uniffiCallStatus
     )
 }
 }
@@ -1291,10 +1356,11 @@ fileprivate struct UniffiCallbackInterfaceFfiConnectionListener {
         },
         onStateChange: { (
             uniffiHandle: UInt64,
-            connected: Int8,
+            status: RustBuffer,
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
+            nonisolated(unsafe) let status = status
 
             let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
@@ -1302,7 +1368,7 @@ fileprivate struct UniffiCallbackInterfaceFfiConnectionListener {
                     throw UniffiInternalError.unexpectedStaleHandle
                 }
                 return uniffiObj.onStateChange(
-                     connected: try FfiConverterBool.lift(connected)
+                     status: try FfiConverterTypeFfiConnectionStatus_lift(status)
                 )
             }
 
@@ -2017,6 +2083,71 @@ public func FfiConverterTypeFfiQueryListener_lift(_ handle: UInt64) throws -> Ff
 }
 
 
+
+
+/**
+ * Detailed status of the WebSocket connection reported across FFI.
+ */
+public struct FfiConnectionStatus: Equatable, Hashable {
+    public var isWebsocketConnected: Bool
+    public var connectionRetries: UInt32
+    public var hasEverConnected: Bool
+    public var isPaused: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(isWebsocketConnected: Bool, connectionRetries: UInt32, hasEverConnected: Bool, isPaused: Bool) {
+        self.isWebsocketConnected = isWebsocketConnected
+        self.connectionRetries = connectionRetries
+        self.hasEverConnected = hasEverConnected
+        self.isPaused = isPaused
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension FfiConnectionStatus: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiConnectionStatus: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiConnectionStatus {
+        return
+            try FfiConnectionStatus(
+                isWebsocketConnected: FfiConverterBool.read(from: &buf), 
+                connectionRetries: FfiConverterUInt32.read(from: &buf), 
+                hasEverConnected: FfiConverterBool.read(from: &buf), 
+                isPaused: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: FfiConnectionStatus, into buf: inout [UInt8]) {
+        FfiConverterBool.write(value.isWebsocketConnected, into: &buf)
+        FfiConverterUInt32.write(value.connectionRetries, into: &buf)
+        FfiConverterBool.write(value.hasEverConnected, into: &buf)
+        FfiConverterBool.write(value.isPaused, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiConnectionStatus_lift(_ buf: RustBuffer) throws -> FfiConnectionStatus {
+    return try FfiConverterTypeFfiConnectionStatus.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeFfiConnectionStatus_lower(_ value: FfiConnectionStatus) -> RustBuffer {
+    return FfiConverterTypeFfiConnectionStatus.lower(value)
+}
 
 
 /**
@@ -2823,7 +2954,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_convexkit_ffi_checksum_method_fficlient_mutation() != 57216) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_convexkit_ffi_checksum_method_fficlient_pause() != 13391) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_convexkit_ffi_checksum_method_fficlient_query() != 56758) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexkit_ffi_checksum_method_fficlient_reconnect() != 45757) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_convexkit_ffi_checksum_method_fficlient_resume() != 64936) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_convexkit_ffi_checksum_method_fficlient_set_auth() != 11447) {
@@ -2838,7 +2978,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_convexkit_ffi_checksum_method_fficlient_unsubscribe() != 10384) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_convexkit_ffi_checksum_method_fficonnectionlistener_on_state_change() != 52863) {
+    if (uniffi_convexkit_ffi_checksum_method_fficonnectionlistener_on_state_change() != 63475) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_convexkit_ffi_checksum_method_ffioptimisticupdate_apply() != 9590) {

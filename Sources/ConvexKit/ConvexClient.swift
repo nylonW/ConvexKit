@@ -8,6 +8,34 @@ public enum ConnectionState: Sendable, Hashable {
     case connected
 }
 
+/// Detailed connection status matching React's `useConvexConnectionState()`.
+public struct ConnectionDetails: Sendable, Hashable {
+    /// Whether the WebSocket is currently open and connected.
+    public var isWebSocketConnected: Bool
+    /// Whether any query, mutation, or action call is currently in flight.
+    public var hasInflightRequests: Bool
+    /// Number of consecutive failed reconnect attempts since the last connection.
+    public var connectionRetries: Int
+    /// Whether this client has successfully connected at least once.
+    public var hasEverConnected: Bool
+    /// Whether the connection is currently paused via ``ConvexClient/pause()``.
+    public var isPaused: Bool
+
+    public init(
+        isWebSocketConnected: Bool = false,
+        hasInflightRequests: Bool = false,
+        connectionRetries: Int = 0,
+        hasEverConnected: Bool = false,
+        isPaused: Bool = false
+    ) {
+        self.isWebSocketConnected = isWebSocketConnected
+        self.hasInflightRequests = hasInflightRequests
+        self.connectionRetries = connectionRetries
+        self.hasEverConnected = hasEverConnected
+        self.isPaused = isPaused
+    }
+}
+
 /// What the client knows about the result of a query it's subscribed to.
 public enum QueryState<Output: Sendable>: Sendable {
     /// No result yet.
@@ -51,6 +79,16 @@ public final class ConvexClient: Sendable {
     let queryCache: QueryCache
     let snapshotStore: (any ConvexSnapshotStore)?
     private let namespaceBox: NamespaceBox
+    private let networkMonitorBox = NetworkMonitorBox()
+
+    private final class NetworkMonitorBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var monitor: NetworkMonitor?
+
+        func set(_ monitor: NetworkMonitor) {
+            lock.withLock { self.monitor = monitor }
+        }
+    }
 
     private final class NamespaceBox: @unchecked Sendable {
         private let lock = NSLock()
@@ -75,11 +113,13 @@ public final class ConvexClient: Sendable {
     ///   - queryCache: Controls keep-alive caching of idle query subscriptions. Defaults to ``QueryCacheConfiguration/default``.
     ///   - snapshotStore: Optional persistent store used for queries opted into cold-start persistence (`persist: true`).
     ///   - snapshotNamespace: Namespace isolating snapshots per user or session. Defaults to `"default"`.
+    ///   - autoReconnectOnNetworkChange: On Apple platforms, uses `NWPathMonitor` to trigger an immediate reconnect when network connectivity recovers or changes interfaces. Defaults to `true`.
     public init(
         deploymentURL: String,
         queryCache: QueryCacheConfiguration = .default,
         snapshotStore: (any ConvexSnapshotStore)? = nil,
-        snapshotNamespace: String = "default"
+        snapshotNamespace: String = "default",
+        autoReconnectOnNetworkChange: Bool = true
     ) throws {
         let bridge = Bridge()
         self.bridge = bridge
@@ -96,19 +136,26 @@ public final class ConvexClient: Sendable {
             throw error.error
         }
         self.queryCache = QueryCache(core: core, bridge: bridge, configuration: queryCache)
+        if autoReconnectOnNetworkChange {
+            self.networkMonitorBox.set(NetworkMonitor { [weak self] reason in
+                self?.reconnectIfNeeded(reason: reason)
+            })
+        }
     }
 
     public convenience init(
         deploymentURL: URL,
         queryCache: QueryCacheConfiguration = .default,
         snapshotStore: (any ConvexSnapshotStore)? = nil,
-        snapshotNamespace: String = "default"
+        snapshotNamespace: String = "default",
+        autoReconnectOnNetworkChange: Bool = true
     ) throws {
         try self.init(
             deploymentURL: deploymentURL.absoluteString,
             queryCache: queryCache,
             snapshotStore: snapshotStore,
-            snapshotNamespace: snapshotNamespace
+            snapshotNamespace: snapshotNamespace,
+            autoReconnectOnNetworkChange: autoReconnectOnNetworkChange
         )
     }
 
@@ -122,6 +169,8 @@ public final class ConvexClient: Sendable {
         _ query: QueryReference<Args, Output>, _ args: Args
     ) async throws -> Output {
         let args = try encodeArgs(args, for: query.name)
+        bridge.beginInflightRequest()
+        defer { bridge.endInflightRequest() }
         let result = try await translatingErrors {
             try await core.query(name: query.name, args: args)
         }
@@ -288,6 +337,8 @@ public final class ConvexClient: Sendable {
     ) async throws -> Output {
         let encodedArgs = try encodeArgs(args, for: mutation.name)
         let update = optimisticUpdate.map { OptimisticUpdate(mutation: mutation.name, update: $0) }
+        bridge.beginInflightRequest()
+        defer { bridge.endInflightRequest() }
         let result: Result<FfiValue, any Error>
         do {
             result = .success(
@@ -314,13 +365,15 @@ public final class ConvexClient: Sendable {
         _ action: ActionReference<Args, Output>, _ args: Args
     ) async throws -> Output {
         let args = try encodeArgs(args, for: action.name)
+        bridge.beginInflightRequest()
+        defer { bridge.endInflightRequest() }
         let result = try await translatingErrors {
             try await core.action(name: action.name, args: args)
         }
         return try ConvexDecoder().decode(Output.self, from: ConvexValue(result))
     }
 
-    // MARK: Connection
+    // MARK: Connection & Lifecycle
 
     /// Whether the client is connected right now.
     public var connectionState: ConnectionState { bridge.connectionState }
@@ -328,6 +381,38 @@ public final class ConvexClient: Sendable {
     /// The connection state, starting with the current one, as it changes.
     public func connectionStates() -> AsyncStream<ConnectionState> {
         bridge.connectionStates()
+    }
+
+    /// Detailed connection status matching React's `useConvexConnectionState()`.
+    public var connectionDetails: ConnectionDetails { bridge.connectionDetails }
+
+    /// Stream of detailed connection status updates, starting with the current
+    /// snapshot.
+    public func connectionDetailsStream() -> AsyncStream<ConnectionDetails> {
+        bridge.connectionDetailsStream()
+    }
+
+    /// Forces an immediate WebSocket reconnect (cancelling any exponential
+    /// backoff delay), refreshing auth tokens and resending active
+    /// subscriptions and pending mutations.
+    ///
+    /// Does nothing while the client is paused via ``pause()``.
+    public func reconnectIfNeeded(reason: String = "ClientRequested") {
+        guard !bridge.isPausedState else { return }
+        core.reconnect(reason: reason)
+    }
+
+    /// Closes the WebSocket connection and suspends reconnect attempts until
+    /// ``resume()`` is called (for example, when an iOS app moves to the
+    /// background). Active subscriptions and optimistic updates stay responsive
+    /// locally while paused.
+    public func pause() {
+        core.pause()
+    }
+
+    /// Resumes the WebSocket connection immediately after ``pause()``.
+    public func resume() {
+        core.resume()
     }
 
     // MARK: Authentication

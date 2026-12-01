@@ -255,7 +255,7 @@ dependencies = [
 [[package]]
 name = "convex"
 version = "0.11.1"
-source = "git+https://github.com/nylonW/convex-rs?rev=0957d48aba7b0d01472cbbd272214665b212db12#0957d48aba7b0d01472cbbd272214665b212db12"
+source = "git+https://github.com/nylonW/convex-rs?rev=ab34b98ca006a4dd3bc42d58270676b83566be8e#ab34b98ca006a4dd3bc42d58270676b83566be8e"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -278,7 +278,7 @@ dependencies = [
 [[package]]
 name = "convex_sync_types"
 version = "0.11.1"
-source = "git+https://github.com/nylonW/convex-rs?rev=0957d48aba7b0d01472cbbd272214665b212db12#0957d48aba7b0d01472cbbd272214665b212db12"
+source = "git+https://github.com/nylonW/convex-rs?rev=ab34b98ca006a4dd3bc42d58270676b83566be8e#ab34b98ca006a4dd3bc42d58270676b83566be8e"
 dependencies = [
  "anyhow",
  "base64 0.13.1",

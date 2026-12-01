@@ -251,7 +251,7 @@ typedef void (*UniffiCallbackInterfaceFfiAuthTokenProviderMethod0)(uint64_t, int
 #endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_FFI_CONNECTION_LISTENER_METHOD0
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_FFI_CONNECTION_LISTENER_METHOD0
-typedef void (*UniffiCallbackInterfaceFfiConnectionListenerMethod0)(uint64_t, int8_t, void* _Nonnull, 
+typedef void (*UniffiCallbackInterfaceFfiConnectionListenerMethod0)(uint64_t, RustBuffer, void* _Nonnull, 
         RustCallStatus *_Nonnull uniffiCallStatus
     );
 
@@ -351,9 +351,24 @@ uint64_t uniffi_convexkit_ffi_fn_method_fficlient_action(uint64_t ptr, RustBuffe
 uint64_t uniffi_convexkit_ffi_fn_method_fficlient_mutation(uint64_t ptr, RustBuffer name, RustBuffer args, RustBuffer optimistic_update
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_FN_METHOD_FFICLIENT_PAUSE
+#define UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_FN_METHOD_FFICLIENT_PAUSE
+void uniffi_convexkit_ffi_fn_method_fficlient_pause(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_FN_METHOD_FFICLIENT_QUERY
 #define UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_FN_METHOD_FFICLIENT_QUERY
 uint64_t uniffi_convexkit_ffi_fn_method_fficlient_query(uint64_t ptr, RustBuffer name, RustBuffer args
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_FN_METHOD_FFICLIENT_RECONNECT
+#define UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_FN_METHOD_FFICLIENT_RECONNECT
+void uniffi_convexkit_ffi_fn_method_fficlient_reconnect(uint64_t ptr, RustBuffer reason, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_FN_METHOD_FFICLIENT_RESUME
+#define UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_FN_METHOD_FFICLIENT_RESUME
+void uniffi_convexkit_ffi_fn_method_fficlient_resume(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_FN_METHOD_FFICLIENT_SET_AUTH
@@ -393,7 +408,7 @@ void uniffi_convexkit_ffi_fn_init_callback_vtable_fficonnectionlistener(const Un
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_FN_METHOD_FFICONNECTIONLISTENER_ON_STATE_CHANGE
 #define UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_FN_METHOD_FFICONNECTIONLISTENER_ON_STATE_CHANGE
-void uniffi_convexkit_ffi_fn_method_fficonnectionlistener_on_state_change(uint64_t ptr, int8_t connected, RustCallStatus *_Nonnull out_status
+void uniffi_convexkit_ffi_fn_method_fficonnectionlistener_on_state_change(uint64_t ptr, RustBuffer status, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_FN_CLONE_FFIOPTIMISTICUPDATE
@@ -739,9 +754,27 @@ uint16_t uniffi_convexkit_ffi_checksum_method_fficlient_mutation(void
     
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_CHECKSUM_METHOD_FFICLIENT_PAUSE
+#define UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_CHECKSUM_METHOD_FFICLIENT_PAUSE
+uint16_t uniffi_convexkit_ffi_checksum_method_fficlient_pause(void
+    
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_CHECKSUM_METHOD_FFICLIENT_QUERY
 #define UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_CHECKSUM_METHOD_FFICLIENT_QUERY
 uint16_t uniffi_convexkit_ffi_checksum_method_fficlient_query(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_CHECKSUM_METHOD_FFICLIENT_RECONNECT
+#define UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_CHECKSUM_METHOD_FFICLIENT_RECONNECT
+uint16_t uniffi_convexkit_ffi_checksum_method_fficlient_reconnect(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_CHECKSUM_METHOD_FFICLIENT_RESUME
+#define UNIFFI_FFIDEF_UNIFFI_CONVEXKIT_FFI_CHECKSUM_METHOD_FFICLIENT_RESUME
+uint16_t uniffi_convexkit_ffi_checksum_method_fficlient_resume(void
     
 );
 #endif

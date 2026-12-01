@@ -28,7 +28,12 @@ final class Bridge: FfiQueryListener, FfiConnectionListener, @unchecked Sendable
     private var handlers: [UInt64: Handler] = [:]
     private var nextSubscriptionID: UInt64 = 1
     private var connected = false
+    private var connectionRetries = 0
+    private var hasEverConnected = false
+    private var isPaused = false
+    private var inflightRequests = 0
     private var connectionListeners: [UInt64: AsyncStream<ConnectionState>.Continuation] = [:]
+    private var connectionDetailListeners: [UInt64: AsyncStream<ConnectionDetails>.Continuation] = [:]
     private var nextListenerID: UInt64 = 1
     private let mainActorBatches: AsyncStream<MainActorBatch>.Continuation
     private let mainActorBacklog = Backlog()
@@ -59,6 +64,9 @@ final class Bridge: FfiQueryListener, FfiConnectionListener, @unchecked Sendable
     deinit {
         mainActorBatches.finish()
         for listener in connectionListeners.values {
+            listener.finish()
+        }
+        for listener in connectionDetailListeners.values {
             listener.finish()
         }
     }
@@ -121,13 +129,69 @@ final class Bridge: FfiQueryListener, FfiConnectionListener, @unchecked Sendable
         lock.withLock { connected ? .connected : .connecting }
     }
 
-    func onStateChange(connected: Bool) {
-        let listeners = lock.withLock {
-            self.connected = connected
-            return Array(connectionListeners.values)
+    var connectionDetails: ConnectionDetails {
+        lock.withLock { currentDetailsLocked() }
+    }
+
+    var isPausedState: Bool {
+        lock.withLock { isPaused }
+    }
+
+    func onStateChange(status: FfiConnectionStatus) {
+        let (stateListeners, detailListeners, state, details): (
+            [AsyncStream<ConnectionState>.Continuation],
+            [AsyncStream<ConnectionDetails>.Continuation],
+            ConnectionState,
+            ConnectionDetails
+        ) = lock.withLock {
+            let stateChanged = (self.connected != status.isWebsocketConnected)
+            self.connected = status.isWebsocketConnected
+            self.connectionRetries = Int(status.connectionRetries)
+            self.hasEverConnected = status.hasEverConnected
+            self.isPaused = status.isPaused
+            let newState: ConnectionState = self.connected ? .connected : .connecting
+            let newDetails = currentDetailsLocked()
+            return (
+                stateChanged ? Array(connectionListeners.values) : [],
+                Array(connectionDetailListeners.values),
+                newState,
+                newDetails
+            )
         }
-        for listener in listeners {
-            listener.yield(connected ? .connected : .connecting)
+        for listener in stateListeners {
+            listener.yield(state)
+        }
+        for listener in detailListeners {
+            listener.yield(details)
+        }
+    }
+
+    func beginInflightRequest() {
+        let (detailListeners, details): ([AsyncStream<ConnectionDetails>.Continuation], ConnectionDetails?) =
+            lock.withLock {
+                let wasInflight = inflightRequests > 0
+                inflightRequests += 1
+                guard !wasInflight else { return ([], nil) }
+                return (Array(connectionDetailListeners.values), currentDetailsLocked())
+            }
+        if let details {
+            for listener in detailListeners {
+                listener.yield(details)
+            }
+        }
+    }
+
+    func endInflightRequest() {
+        let (detailListeners, details): ([AsyncStream<ConnectionDetails>.Continuation], ConnectionDetails?) =
+            lock.withLock {
+                inflightRequests = max(0, inflightRequests - 1)
+                guard inflightRequests == 0 else { return ([], nil) }
+                return (Array(connectionDetailListeners.values), currentDetailsLocked())
+            }
+        if let details {
+            for listener in detailListeners {
+                listener.yield(details)
+            }
         }
     }
 
@@ -145,6 +209,32 @@ final class Bridge: FfiQueryListener, FfiConnectionListener, @unchecked Sendable
                 self.lock.withLock { _ = self.connectionListeners.removeValue(forKey: id) }
             }
         }
+    }
+
+    func connectionDetailsStream() -> AsyncStream<ConnectionDetails> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
+            let id = lock.withLock {
+                let id = nextListenerID
+                nextListenerID += 1
+                connectionDetailListeners[id] = continuation
+                continuation.yield(currentDetailsLocked())
+                return id
+            }
+            continuation.onTermination = { [weak self] _ in
+                guard let self else { return }
+                self.lock.withLock { _ = self.connectionDetailListeners.removeValue(forKey: id) }
+            }
+        }
+    }
+
+    private func currentDetailsLocked() -> ConnectionDetails {
+        ConnectionDetails(
+            isWebSocketConnected: connected,
+            hasInflightRequests: inflightRequests > 0,
+            connectionRetries: connectionRetries,
+            hasEverConnected: hasEverConnected,
+            isPaused: isPaused
+        )
     }
 }
 
