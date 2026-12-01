@@ -24,42 +24,143 @@ public final class ObservedQuery<Output: Decodable & Sendable> {
     /// Whether the query is loading, has a result or failed.
     public private(set) var state: QueryState<Output> = .loading
 
-    /// The latest result, or `nil` while the query is loading or after it
-    /// failed.
-    public var value: Output? { state.value }
+    /// A retained value shown while ``state`` is ``QueryState/loading``, either
+    /// carried over via `keepPrevious` or loaded from a cold-start snapshot.
+    public private(set) var previousValue: Output?
+
+    /// The latest result, or ``previousValue`` while loading if `keepPrevious`
+    /// or snapshot persistence supplied one.
+    public var value: Output? {
+        switch state {
+        case .success(let value): value
+        case .loading: previousValue
+        case .failure: nil
+        }
+    }
+
+    /// Whether ``value`` is currently showing a previous or persisted snapshot
+    /// value while live data loads from the server.
+    public var isStale: Bool {
+        state.isLoading && previousValue != nil
+    }
 
     /// Why the query failed, if it did.
     public var error: (any Error)? { state.error }
 
-    /// Whether the query has neither a result nor an error yet.
+    /// Whether the query has neither a live result nor an error yet.
     ///
-    /// A skipped query stays in this state.
+    /// A skipped query stays in this state. When ``isStale`` is `true`,
+    /// ``isLoading`` is still `true` while the fresh subscription loads.
     public var isLoading: Bool { state.isLoading }
 
-    @ObservationIgnored private var token: SubscriptionToken?
+    @ObservationIgnored private var lease: SubscriptionLease?
+    @ObservationIgnored private weak var client: ConvexClient?
+    @ObservationIgnored private var generation: UInt64 = 0
 
     /// A query that isn't subscribed to anything, and stays loading.
-    init() {}
+    init(client: ConvexClient? = nil, previousValue: Output? = nil) {
+        self.client = client
+        self.previousValue = previousValue
+    }
 
-    init<Args>(client: ConvexClient, query: QueryReference<Args, Output>, args: Args) {
-        do {
-            token = try client.subscription(query, args, handler: .mainActor { [weak self] state in
-                let state = decodeState(state, as: Output.self)
-                return {
-                    // A change that was on its way when the query was
-                    // cancelled comes too late.
-                    guard let self, self.token != nil else { return }
-                    self.state = state
-                }
-            })
-        } catch {
-            state = .failure(error)
-        }
+    init<Args>(
+        client: ConvexClient,
+        query: QueryReference<Args, Output>,
+        args: Args,
+        previousValue: Output? = nil,
+        persist: Bool = false
+    ) {
+        self.client = client
+        self.previousValue = previousValue
+        bind(client: client, query: query, args: args, keepPrevious: previousValue != nil, persist: persist)
+    }
+
+    /// Switches this observed query to new arguments (or `nil` to skip),
+    /// optionally retaining the last non-nil value while the new subscription
+    /// loads.
+    public func update<Args>(
+        _ query: QueryReference<Args, Output>,
+        _ args: Args?,
+        keepPrevious: Bool = false,
+        persist: Bool = false
+    ) {
+        guard let client else { return }
+        let retained = keepPrevious ? value : nil
+        lease?.cancel()
+        lease = nil
+        generation += 1
+        state = .loading
+        previousValue = retained
+        guard let args else { return }
+        bind(client: client, query: query, args: args, keepPrevious: keepPrevious, persist: persist)
     }
 
     /// Stops updating, as of now. The last state stays readable.
     public func cancel() {
-        token = nil
+        lease?.cancel()
+        lease = nil
+        generation += 1
+    }
+
+    private func bind<Args>(
+        client: ConvexClient,
+        query: QueryReference<Args, Output>,
+        args: Args,
+        keepPrevious: Bool,
+        persist: Bool
+    ) {
+        let convexArgs: [String: ConvexValue]
+        do {
+            convexArgs = try encodeConvexArgs(args, for: query.name)
+        } catch {
+            previousValue = nil
+            state = .failure(error)
+            return
+        }
+
+        let currentGeneration = generation
+        let snapshotNamespace = client.snapshotNamespace
+        let queryName = query.name
+
+        let (lease, initialState) = client.queryCache.acquire(
+            name: queryName,
+            args: convexArgs,
+            ffiArgs: convexArgs.mapValues(\.ffi),
+            handler: .mainActor { [weak self, weak client] ffiState in
+                if persist, case .value(let raw) = ffiState {
+                    client?.saveSnapshot(name: queryName, args: convexArgs, value: raw, namespace: snapshotNamespace)
+                }
+                let decoded = decodeState(ffiState, as: Output.self)
+                return {
+                    // A change that was on its way when the query was
+                    // cancelled or rebound comes too late.
+                    guard let self, self.lease != nil, self.generation == currentGeneration else { return }
+                    self.apply(decoded)
+                }
+            }
+        )
+        self.lease = lease
+
+        let decodedInitial = decodeState(initialState, as: Output.self)
+        if !decodedInitial.isLoading {
+            if persist, case .value(let raw) = initialState {
+                client.saveSnapshot(name: queryName, args: convexArgs, value: raw, namespace: snapshotNamespace)
+            }
+            apply(decodedInitial)
+        } else if persist,
+            let snapshot = client.loadSnapshot(name: queryName, args: convexArgs, as: Output.self)
+        {
+            previousValue = snapshot
+        } else if !keepPrevious {
+            previousValue = nil
+        }
+    }
+
+    private func apply(_ newState: QueryState<Output>) {
+        if !newState.isLoading {
+            previousValue = nil
+        }
+        state = newState
     }
 }
 
@@ -68,17 +169,38 @@ extension ConvexClient {
     ///
     /// Pass `nil` for `args` to skip the query, for example while the value
     /// it depends on isn't known yet. A skipped query stays loading.
+    ///
+    /// - Parameters:
+    ///   - query: The typed query reference to observe.
+    ///   - args: Query arguments, or `nil` to skip subscribing.
+    ///   - previousValue: Optional value to show while loading (`isStale == true`).
+    ///   - persist: When `true` and the client has a ``ConvexSnapshotStore``,
+    ///     loads the last saved snapshot on cold start and refreshes it whenever
+    ///     live data arrives.
     @MainActor
     public func observe<Args, Output>(
-        _ query: QueryReference<Args, Output>, _ args: Args?
+        _ query: QueryReference<Args, Output>,
+        _ args: Args?,
+        previousValue: Output? = nil,
+        persist: Bool = false
     ) -> ObservedQuery<Output> {
-        guard let args else { return ObservedQuery() }
-        return ObservedQuery(client: self, query: query, args: args)
+        guard let args else { return ObservedQuery(client: self, previousValue: previousValue) }
+        return ObservedQuery(
+            client: self,
+            query: query,
+            args: args,
+            previousValue: previousValue,
+            persist: persist
+        )
     }
 
     /// Subscribes to a query that takes no arguments, for the UI.
     @MainActor
-    public func observe<Output>(_ query: QueryReference<NoArgs, Output>) -> ObservedQuery<Output> {
-        ObservedQuery(client: self, query: query, args: NoArgs())
+    public func observe<Output>(
+        _ query: QueryReference<NoArgs, Output>,
+        previousValue: Output? = nil,
+        persist: Bool = false
+    ) -> ObservedQuery<Output> {
+        observe(query, NoArgs(), previousValue: previousValue, persist: persist)
     }
 }

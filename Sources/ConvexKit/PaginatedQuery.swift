@@ -304,6 +304,28 @@ extension OptimisticLocalStore {
         }
     }
 
+    /// Adds `item` at the start of every paginated query matching a subset of
+    /// arguments (`argsToMatch`, ignoring `paginationOpts`).
+    ///
+    /// For each entry in `argsToMatch`:
+    /// - A non-`nil` value requires the query's argument to equal that value.
+    /// - A `nil` value requires the key to be absent from the query's arguments
+    ///   (or explicitly `null`), which lets you match e.g. `["threadId": .string(id), "streamArgs": nil]`.
+    /// - Keys not listed in `argsToMatch` may have any value.
+    ///
+    /// Sibling fields returned alongside `{ page, isDone, continueCursor }`
+    /// (such as `streams`) are preserved unchanged.
+    public func insertAtTop<Args, Item: Encodable>(
+        of query: PaginatedQueryReference<Args, Item>,
+        argsToMatch: [String: ConvexValue?],
+        _ item: Item
+    ) throws {
+        let item = try ConvexEncoder().encode(item).ffi
+        try updatePages(of: query.name, argsToMatch: argsToMatch) { cursor, _, items in
+            if cursor == nil { items.insert(item, at: 0) }
+        }
+    }
+
     /// Adds `item` at the end of a paginated query's results, if the last
     /// page is loaded.
     ///
@@ -315,6 +337,19 @@ extension OptimisticLocalStore {
     ) throws {
         let item = try ConvexEncoder().encode(item).ffi
         try updatePages(of: query.name, matching: args) { _, isDone, items in
+            if isDone { items.append(item) }
+        }
+    }
+
+    /// Adds `item` at the end of every loaded last page whose query matches
+    /// the subset `argsToMatch` (ignoring `paginationOpts`).
+    public func insertAtBottomIfLoaded<Args, Item: Encodable>(
+        of query: PaginatedQueryReference<Args, Item>,
+        argsToMatch: [String: ConvexValue?],
+        _ item: Item
+    ) throws {
+        let item = try ConvexEncoder().encode(item).ffi
+        try updatePages(of: query.name, argsToMatch: argsToMatch) { _, isDone, items in
             if isDone { items.append(item) }
         }
     }
@@ -340,15 +375,68 @@ extension OptimisticLocalStore {
         }
     }
 
+    /// Changes the items of every loaded page whose query matches the subset
+    /// `argsToMatch` (ignoring `paginationOpts`).
+    public func updateItems<Args, Item: Encodable>(
+        of query: PaginatedQueryReference<Args, Item>,
+        argsToMatch: [String: ConvexValue?],
+        _ update: (inout [Item]) throws -> Void
+    ) throws {
+        try updatePages(of: query.name, argsToMatch: argsToMatch) { _, _, items in
+            var decoded = try items.map { try ConvexDecoder().decode(Item.self, from: ConvexValue($0)) }
+            try update(&decoded)
+            items = try decoded.map { try ConvexEncoder().encode($0).ffi }
+        }
+    }
+
+    /// Returns the decoded `page` arrays of every loaded paginated subscription
+    /// to `query` whose arguments match the subset `argsToMatch` (ignoring
+    /// `paginationOpts`).
+    public func paginatedPages<Args, Item>(
+        of query: PaginatedQueryReference<Args, Item>,
+        argsToMatch: [String: ConvexValue?]
+    ) throws -> [[Item]] {
+        var matched: [[Item]] = []
+        for entry in store.getAllQueries(name: query.name) {
+            var arguments = entry.args
+            guard case .object = arguments.removeValue(forKey: "paginationOpts"),
+                Self.matchesPartial(arguments: arguments, argsToMatch: argsToMatch),
+                case .object(let result)? = entry.value,
+                case .array(let items)? = result["page"]
+            else { continue }
+            matched.append(try items.map { try ConvexDecoder().decode(Item.self, from: ConvexValue($0)) })
+        }
+        return matched
+    }
+
     private func updatePages(
         of name: String, matching args: (some Encodable)?,
         _ update: (_ cursor: String?, _ isDone: Bool, _ items: inout [FfiValue]) throws -> Void
     ) throws {
         let expected = try args.map { try encodeArgs($0, for: name) }
+        try updatePages(of: name, where: { arguments in expected == nil || expected == arguments }, update)
+    }
+
+    private func updatePages(
+        of name: String, argsToMatch: [String: ConvexValue?],
+        _ update: (_ cursor: String?, _ isDone: Bool, _ items: inout [FfiValue]) throws -> Void
+    ) throws {
+        try updatePages(
+            of: name,
+            where: { arguments in Self.matchesPartial(arguments: arguments, argsToMatch: argsToMatch) },
+            update
+        )
+    }
+
+    private func updatePages(
+        of name: String,
+        where predicate: ([String: FfiValue]) -> Bool,
+        _ update: (_ cursor: String?, _ isDone: Bool, _ items: inout [FfiValue]) throws -> Void
+    ) throws {
         for entry in store.getAllQueries(name: name) {
             var arguments = entry.args
             guard case .object(let options)? = arguments.removeValue(forKey: "paginationOpts"),
-                expected == nil || expected == arguments,
+                predicate(arguments),
                 case .object(var result)? = entry.value,
                 case .array(var items)? = result["page"]
             else { continue }
@@ -360,5 +448,21 @@ extension OptimisticLocalStore {
             result["page"] = .array(values: items)
             store.setQuery(name: name, args: entry.args, value: .object(fields: result))
         }
+    }
+
+    private static func matchesPartial(
+        arguments: [String: FfiValue],
+        argsToMatch: [String: ConvexValue?]
+    ) -> Bool {
+        for (key, expected) in argsToMatch {
+            if let expected {
+                guard arguments[key] == expected.ffi else { return false }
+            } else {
+                if let existing = arguments[key], existing != .null {
+                    return false
+                }
+            }
+        }
+        return true
     }
 }

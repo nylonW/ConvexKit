@@ -16,6 +16,10 @@ final class Bridge: FfiQueryListener, FfiConnectionListener, @unchecked Sendable
         /// Called on a thread of the core to do the decoding. What it returns
         /// runs on the main actor.
         case mainActor(@Sendable (FfiQueryState) -> @MainActor @Sendable () -> Void)
+        /// Called on a thread of the core for a shared cached subscription.
+        /// Runs direct observers immediately and returns all main-actor updates
+        /// so they stay in the same atomic batch.
+        case fanOut(@Sendable (FfiQueryState) -> [@MainActor @Sendable () -> Void])
     }
 
     private typealias MainActorBatch = [@MainActor @Sendable () -> Void]
@@ -84,6 +88,7 @@ final class Bridge: FfiQueryListener, FfiConnectionListener, @unchecked Sendable
             switch handler {
             case .direct(let handle): handle(state)
             case .mainActor(let prepare): batch.append(prepare(state))
+            case .fanOut(let fanOut): batch.append(contentsOf: fanOut(state))
             }
         }
         if !batch.isEmpty {

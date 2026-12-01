@@ -36,6 +36,20 @@ public struct OptimisticLocalStore: Sendable {
         }
     }
 
+    /// Returns the raw arguments and result of every subscription to the
+    /// function named `name` that has a result.
+    ///
+    /// Useful for cross-module extensions (such as `ConvexKitAgent`) that need
+    /// to inspect queries with dynamic or partial arguments.
+    public func getAllQueries(named name: String) -> [(args: [String: ConvexValue], value: ConvexValue?)] {
+        store.getAllQueries(name: name).map { entry in
+            (
+                args: entry.args.mapValues(ConvexValue.init),
+                value: entry.value.map(ConvexValue.init)
+            )
+        }
+    }
+
     /// Sets the result of `query` called with `args`.
     ///
     /// Pass `nil` to make the query look like it's still loading.

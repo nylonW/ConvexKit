@@ -69,11 +69,16 @@ func translatingErrors<T>(_ call: () async throws -> T) async throws -> T {
     }
 }
 
-/// Encodes a function's arguments.
-func encodeArgs(_ args: some Encodable, for function: String) throws -> [String: FfiValue] {
+/// Encodes a function's arguments as `ConvexValue` fields.
+func encodeConvexArgs(_ args: some Encodable, for function: String) throws -> [String: ConvexValue] {
     guard case .object(let fields) = try ConvexEncoder().encode(args) else {
         throw ConvexClientError(
             message: "The arguments of \(function) must encode to an object, but \(type(of: args)) doesn't.")
     }
-    return fields.mapValues(\.ffi)
+    return fields
+}
+
+/// Encodes a function's arguments.
+func encodeArgs(_ args: some Encodable, for function: String) throws -> [String: FfiValue] {
+    try encodeConvexArgs(args, for: function).mapValues(\.ffi)
 }

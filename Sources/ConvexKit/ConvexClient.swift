@@ -48,13 +48,43 @@ public enum QueryState<Output: Sendable>: Sendable {
 public final class ConvexClient: Sendable {
     let core: FfiClient
     let bridge: Bridge
+    let queryCache: QueryCache
+    let snapshotStore: (any ConvexSnapshotStore)?
+    private let namespaceBox: NamespaceBox
+
+    private final class NamespaceBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: String
+
+        init(_ value: String) {
+            self.value = value
+        }
+
+        var current: String {
+            get { lock.withLock { value } }
+            set { lock.withLock { value = newValue } }
+        }
+    }
 
     /// Starts connecting to the deployment at `deploymentURL`.
     ///
     /// This only throws if the URL is invalid.
-    public init(deploymentURL: String) throws {
+    ///
+    /// - Parameters:
+    ///   - deploymentURL: The Convex deployment URL (e.g. `https://happy-animal-123.convex.cloud`).
+    ///   - queryCache: Controls keep-alive caching of idle query subscriptions. Defaults to ``QueryCacheConfiguration/default``.
+    ///   - snapshotStore: Optional persistent store used for queries opted into cold-start persistence (`persist: true`).
+    ///   - snapshotNamespace: Namespace isolating snapshots per user or session. Defaults to `"default"`.
+    public init(
+        deploymentURL: String,
+        queryCache: QueryCacheConfiguration = .default,
+        snapshotStore: (any ConvexSnapshotStore)? = nil,
+        snapshotNamespace: String = "default"
+    ) throws {
         let bridge = Bridge()
         self.bridge = bridge
+        self.snapshotStore = snapshotStore
+        self.namespaceBox = NamespaceBox(snapshotNamespace)
         do {
             core = try FfiClient(
                 deploymentUrl: deploymentURL,
@@ -65,10 +95,21 @@ public final class ConvexClient: Sendable {
         } catch let error as FfiError {
             throw error.error
         }
+        self.queryCache = QueryCache(core: core, bridge: bridge, configuration: queryCache)
     }
 
-    public convenience init(deploymentURL: URL) throws {
-        try self.init(deploymentURL: deploymentURL.absoluteString)
+    public convenience init(
+        deploymentURL: URL,
+        queryCache: QueryCacheConfiguration = .default,
+        snapshotStore: (any ConvexSnapshotStore)? = nil,
+        snapshotNamespace: String = "default"
+    ) throws {
+        try self.init(
+            deploymentURL: deploymentURL.absoluteString,
+            queryCache: queryCache,
+            snapshotStore: snapshotStore,
+            snapshotNamespace: snapshotNamespace
+        )
     }
 
     // MARK: Queries
@@ -96,26 +137,32 @@ public final class ConvexClient: Sendable {
         _ query: QueryReference<Args, Output>, _ args: Args
     ) -> AsyncThrowingStream<Output, any Error> {
         AsyncThrowingStream { continuation in
-            let token: SubscriptionToken
+            let delivery = OrderedStateDelivery { state in
+                switch decodeState(state, as: Output.self) {
+                case .loading: break
+                case .success(let value): continuation.yield(value)
+                case .failure(let error): continuation.finish(throwing: error)
+                }
+            }
+            let lease: SubscriptionLease
+            let initialState: FfiQueryState
             do {
-                token = try subscription(query, args, handler: .direct { state in
-                    switch decodeState(state, as: Output.self) {
-                    case .loading: break
-                    case .success(let value): continuation.yield(value)
-                    case .failure(let error): continuation.finish(throwing: error)
-                    }
+                (lease, initialState) = try cachedSubscription(query, args, handler: .direct { state in
+                    delivery.receive(state)
                 })
             } catch {
                 continuation.finish(throwing: error)
                 return
             }
-            continuation.onTermination = { _ in _ = token }
+            delivery.start(initialState: initialState)
+            continuation.onTermination = { _ in _ = lease }
         }
     }
 
     /// Subscribes to a query, and returns every state it goes through.
     ///
-    /// The sequence starts with ``QueryState/loading``. Unlike
+    /// The sequence starts with ``QueryState/loading`` (or the live cached
+    /// state immediately if the query is warm in the query cache). Unlike
     /// ``subscribe(_:_:)``, it reports when the query goes back to loading,
     /// and it keeps going after the query fails, since a later result can
     /// succeed. It ends when you stop iterating or cancel the task.
@@ -123,31 +170,79 @@ public final class ConvexClient: Sendable {
         _ query: QueryReference<Args, Output>, _ args: Args
     ) -> AsyncStream<QueryState<Output>> {
         AsyncStream { continuation in
-            continuation.yield(.loading)
-            let token: SubscriptionToken
+            let delivery = OrderedStateDelivery { state in
+                continuation.yield(decodeState(state, as: Output.self))
+            }
+            let lease: SubscriptionLease
+            let initialState: FfiQueryState
             do {
-                token = try subscription(query, args, handler: .direct { state in
-                    continuation.yield(decodeState(state, as: Output.self))
+                (lease, initialState) = try cachedSubscription(query, args, handler: .direct { state in
+                    delivery.receive(state)
                 })
             } catch {
                 continuation.yield(.failure(error))
                 continuation.finish()
                 return
             }
-            continuation.onTermination = { _ in _ = token }
+            delivery.start(initialState: initialState)
+            continuation.onTermination = { _ in _ = lease }
         }
     }
 
-    func subscription<Args, Output>(
+    func cachedSubscription<Args, Output>(
         _ query: QueryReference<Args, Output>, _ args: Args, handler: Bridge.Handler
-    ) throws -> SubscriptionToken {
-        SubscriptionToken(
-            core: core,
-            bridge: bridge,
+    ) throws -> (lease: SubscriptionLease, initialState: FfiQueryState) {
+        let convexArgs = try encodeConvexArgs(args, for: query.name)
+        return queryCache.acquire(
             name: query.name,
-            args: try encodeArgs(args, for: query.name),
+            args: convexArgs,
+            ffiArgs: convexArgs.mapValues(\.ffi),
             handler: handler
         )
+    }
+
+    // MARK: Query Cache & Snapshots
+
+    /// Evicts all currently idle keep-alive subscriptions from the in-memory
+    /// query cache. Active subscriptions are unaffected.
+    public func clearQueryCache() {
+        queryCache.clearIdleEntries()
+    }
+
+    /// The current namespace used to isolate persisted snapshots in ``snapshotStore``.
+    public var snapshotNamespace: String {
+        namespaceBox.current
+    }
+
+    /// Updates the snapshot namespace (for example, when switching signed-in
+    /// users) so persisted query snapshots never bleed across accounts.
+    public func setSnapshotNamespace(_ namespace: String) {
+        namespaceBox.current = namespace
+    }
+
+    /// Removes persisted snapshots from ``snapshotStore`` for `namespace`
+    /// (or all namespaces when `namespace` is `nil`).
+    public func clearSnapshots(namespace: String? = nil) {
+        snapshotStore?.removeAll(inNamespace: namespace)
+    }
+
+    func loadSnapshot<Output: Decodable>(
+        name: String, args: [String: ConvexValue], as type: Output.Type
+    ) -> Output? {
+        guard let snapshotStore else { return nil }
+        let key = SnapshotCodec.snapshotKey(namespace: snapshotNamespace, name: name, args: args)
+        guard let data = snapshotStore.load(forKey: key),
+            let convexValue = SnapshotCodec.decode(data)
+        else { return nil }
+        return try? ConvexDecoder().decode(type, from: convexValue)
+    }
+
+    func saveSnapshot(name: String, args: [String: ConvexValue], value: FfiValue, namespace: String) {
+        guard let snapshotStore else { return }
+        let key = SnapshotCodec.snapshotKey(namespace: namespace, name: name, args: args)
+        if let data = SnapshotCodec.encode(ConvexValue(value)) {
+            snapshotStore.save(data, forKey: key)
+        }
     }
 
     // MARK: Mutations and actions
@@ -258,6 +353,7 @@ public final class ConvexClient: Sendable {
 
     /// Signs out. Functions run without an identity from now on.
     public func clearAuth() async {
+        queryCache.clearIdleEntries()
         await core.setAuthProvider(provider: nil)
     }
 }
@@ -308,6 +404,43 @@ private final class TokenProvider: FfiAuthTokenProvider {
             return try await fetch(forceRefresh)
         } catch {
             throw FfiError.Client(message: "The auth token provider failed: \(error)")
+        }
+    }
+}
+
+/// Ensures an observer sees its cached `initialState` strictly before any
+/// concurrent live update that arrives while attaching to ``QueryCache``.
+private final class OrderedStateDelivery: @unchecked Sendable {
+    private let lock = NSLock()
+    private var started = false
+    private var buffered: [FfiQueryState] = []
+    private let emit: @Sendable (FfiQueryState) -> Void
+
+    init(_ emit: @escaping @Sendable (FfiQueryState) -> Void) {
+        self.emit = emit
+    }
+
+    func receive(_ state: FfiQueryState) {
+        let shouldEmitNow: Bool = lock.withLock {
+            if started { return true }
+            buffered.append(state)
+            return false
+        }
+        if shouldEmitNow {
+            emit(state)
+        }
+    }
+
+    func start(initialState: FfiQueryState) {
+        let pending: [FfiQueryState] = lock.withLock {
+            started = true
+            let items = buffered
+            buffered.removeAll()
+            return items
+        }
+        emit(initialState)
+        for state in pending {
+            emit(state)
         }
     }
 }

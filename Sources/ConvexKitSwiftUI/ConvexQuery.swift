@@ -51,7 +51,8 @@ public struct ConvexQuery<Output: Decodable & Sendable>: DynamicProperty {
 
     /// What identifies the subscription: it's made again when this changes.
     private let key: AnyHashable?
-    private let subscribe: @MainActor (ConvexClient) -> ObservedQuery<Output>
+    private let keepPrevious: Bool
+    private let subscribe: @MainActor (ConvexClient, Output?) -> ObservedQuery<Output>
 
     @MainActor
     private final class Storage {
@@ -60,13 +61,25 @@ public struct ConvexQuery<Output: Decodable & Sendable>: DynamicProperty {
         var query: ObservedQuery<Output>?
     }
 
-    public init<Args: Hashable>(_ query: QueryReference<Args, Output>, _ args: Args?) {
+    public init<Args: Hashable>(
+        _ query: QueryReference<Args, Output>,
+        _ args: Args?,
+        keepPrevious: Bool = false,
+        persisted: Bool = false
+    ) {
         key = args.map { AnyHashable(Key(name: query.name, args: $0)) }
-        subscribe = { $0.observe(query, args) }
+        self.keepPrevious = keepPrevious
+        subscribe = { client, previous in
+            client.observe(query, args, previousValue: previous, persist: persisted)
+        }
     }
 
-    public init(_ query: QueryReference<NoArgs, Output>) {
-        self.init(query, NoArgs())
+    public init(
+        _ query: QueryReference<NoArgs, Output>,
+        keepPrevious: Bool = false,
+        persisted: Bool = false
+    ) {
+        self.init(query, NoArgs(), keepPrevious: keepPrevious, persisted: persisted)
     }
 
     public var wrappedValue: Output? { storage.query?.value }
@@ -76,9 +89,10 @@ public struct ConvexQuery<Output: Decodable & Sendable>: DynamicProperty {
     public nonisolated func update() {
         MainActor.assumeIsolated {
             guard storage.query == nil || storage.key != key || storage.client !== client else { return }
+            let previous = (keepPrevious && storage.client === client) ? storage.query?.value : nil
             storage.key = key
             storage.client = client
-            storage.query = client.map(subscribe)
+            storage.query = client.map { subscribe($0, previous) }
         }
     }
 }

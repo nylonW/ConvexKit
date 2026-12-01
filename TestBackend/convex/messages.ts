@@ -145,3 +145,33 @@ export const sendBroken = mutation({
     throw new Error("this mutation is broken");
   },
 });
+
+// Paginated query that accepts an optional `streamArgs` and returns extra
+// sibling fields (`streams`) alongside `{ page, isDone, continueCursor }`.
+export const pageWithStreams = query({
+  args: {
+    channel: v.string(),
+    author: v.optional(v.string()),
+    streamArgs: v.optional(v.object({ kind: v.string() })),
+    paginationOpts: paginationOptsValidator,
+  },
+  handler: async (ctx, { channel, author, streamArgs, paginationOpts }) => {
+    const messages = ctx.db
+      .query("messages")
+      .withIndex("by_channel", (q) => q.eq("channel", channel));
+    const page = await (
+      author === undefined
+        ? messages
+        : messages.filter((q) => q.eq(q.field("author"), author))
+    )
+      .order("desc")
+      .paginate(paginationOpts);
+    return {
+      ...page,
+      streams: {
+        kind: streamArgs?.kind ?? "none",
+        tag: "preserved-sibling",
+      },
+    };
+  },
+});

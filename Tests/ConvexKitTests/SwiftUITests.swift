@@ -10,7 +10,7 @@
 // queries stay loading, and optimistic updates still show.
 #if canImport(SwiftUI) && canImport(AppKit)
 import AppKit
-import ConvexKit
+@testable import ConvexKit
 import ConvexKitSwiftUI
 import SwiftUI
 import Testing
@@ -143,6 +143,55 @@ struct ConvexQueryTests {
         }
         #expect(seen.renders > renders)
     }
+
+    @Test func keepPreviousRetainsValueAcrossArgumentChanges() async throws {
+        let seen = Seen<Int>()
+        let host = Host(QueryRoot(client: offline, channel: "a", keepPrevious: true, seen: seen))
+
+        let client = offline
+        let mutation = Task {
+            try await client.mutation(Functions.send, SendArgs(channel: "a", body: "hello")) { store in
+                try store.setQuery(Functions.count, ChannelArgs(channel: "a"), 7)
+            }
+        }
+        defer { mutation.cancel() }
+        try await waitUntil {
+            host.render()
+            return seen.value == 7
+        }
+
+        // Switch to channel "b" (offline, still loading) with keepPrevious: true.
+        host.rootView = QueryRoot(client: offline, channel: "b", keepPrevious: true, seen: seen)
+        #expect(seen.value == 7)
+        #expect(seen.query?.isStale == true)
+        #expect(seen.query?.isLoading == true)
+    }
+
+    @Test func persistedRendersSnapshotOnFirstFrame() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("convexkit-swiftui-snap-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let store = DiskSnapshotStore(directory: dir, writeDebounce: .zero)
+        let client = try ConvexClient(
+            deploymentURL: "http://127.0.0.1:9",
+            queryCache: .disabled,
+            snapshotStore: store,
+            snapshotNamespace: "swiftui"
+        )
+        let key = SnapshotCodec.snapshotKey(
+            namespace: "swiftui",
+            name: Functions.count.name,
+            args: ["channel": .string("a")]
+        )
+        store.save(try #require(SnapshotCodec.encode(.float64(42))), forKey: key)
+
+        let seen = Seen<Int>()
+        _ = Host(QueryRoot(client: client, channel: "a", persisted: true, seen: seen))
+        #expect(seen.value == 42)
+        #expect(seen.query?.isStale == true)
+        #expect(seen.query?.isLoading == true)
+    }
 }
 
 @Suite(.enabled(if: !Backend.isAvailable))
@@ -209,12 +258,20 @@ private struct QueryRoot: View {
     var channel: String?
     var tick = 0
     var isShown = true
+    var keepPrevious = false
+    var persisted = false
     let seen: Seen<Int>
 
     var body: some View {
         VStack {
             if isShown {
-                CountView(channel: channel, tick: tick, seen: seen)
+                CountView(
+                    channel: channel,
+                    tick: tick,
+                    keepPrevious: keepPrevious,
+                    persisted: persisted,
+                    seen: seen
+                )
             }
         }
         .environment(\.convexClient, client)
@@ -226,8 +283,13 @@ private struct CountView: View {
     let tick: Int
     let seen: Seen<Int>
 
-    init(channel: String?, tick: Int, seen: Seen<Int>) {
-        _count = ConvexQuery(Functions.count, channel.map { ChannelArgs(channel: $0) })
+    init(channel: String?, tick: Int, keepPrevious: Bool = false, persisted: Bool = false, seen: Seen<Int>) {
+        _count = ConvexQuery(
+            Functions.count,
+            channel.map { ChannelArgs(channel: $0) },
+            keepPrevious: keepPrevious,
+            persisted: persisted
+        )
         self.tick = tick
         self.seen = seen
     }
