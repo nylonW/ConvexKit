@@ -88,6 +88,11 @@ enum SwiftNames {
         keywords.contains(name) ? "`\(name)`" : name
     }
 
+    /// A name without the backticks `escaped` put around it.
+    static func unescaped(_ name: String) -> String {
+        name.hasPrefix("`") ? String(name.dropFirst().dropLast()) : name
+    }
+
     /// A Swift string literal for `text`.
     static func literal(_ text: String) -> String {
         var result = "\""

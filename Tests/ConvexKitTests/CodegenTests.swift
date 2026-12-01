@@ -1,3 +1,4 @@
+import ConvexKit
 import ConvexKitCodegen
 import Foundation
 import Testing
@@ -15,11 +16,35 @@ import Testing
     ///
     ///     swift run convexkit-codegen --spec Tests/ConvexKitTests/Fixtures/function-spec.json \
     ///         --output Tests/ConvexKitTests/Generated/API.swift
-    @Test func theCheckedInCodeIsUpToDate() throws {
-        let spec = try Data(contentsOf: Self.directory.appendingPathComponent("Fixtures/function-spec.json"))
+    ///
+    /// Generated/AwkwardAPI.swift comes from a spec written by hand, with
+    /// field names the test backend can't have:
+    ///
+    ///     swift run convexkit-codegen --spec Tests/ConvexKitTests/Fixtures/awkward-names-spec.json \
+    ///         --output Tests/ConvexKitTests/Generated/AwkwardAPI.swift --namespace AwkwardAPI
+    @Test(arguments: [("function-spec", "API"), ("awkward-names-spec", "AwkwardAPI")])
+    func theCheckedInCodeIsUpToDate(spec: String, namespace: String) throws {
+        let spec = try Data(contentsOf: Self.directory.appendingPathComponent("Fixtures/\(spec).json"))
         let expected = try String(
-            contentsOf: Self.directory.appendingPathComponent("Generated/API.swift"), encoding: .utf8)
-        #expect(Generator().generate(try FunctionSpec(json: spec)) == expected)
+            contentsOf: Self.directory.appendingPathComponent("Generated/\(namespace).swift"), encoding: .utf8)
+        var generator = Generator()
+        generator.namespace = namespace
+        #expect(generator.generate(try FunctionSpec(json: spec)) == expected)
+    }
+
+    /// Convex only allows field names that are identifiers, which Swift
+    /// takes as they are. Should a spec have another kind, the property gets
+    /// a name Swift allows, and the field keeps its own.
+    @Test func renamedPropertiesAreCodedWithTheirFieldNames() throws {
+        typealias Value = AwkwardAPI.people.EchoResult
+        let value = Value(_2nd: "second", default: true, displayName: "Ada", fooBar: 1, fooBar2: 2, maybeNull: nil)
+        let encoded = try ConvexValue(encoding: value)
+        #expect(
+            encoded == [
+                "2nd": "second", "default": true, "display-name": "Ada", "foo-bar": 1, "fooBar": 2,
+                "maybe-null": nil,
+            ])
+        #expect(try encoded.decode(Value.self) == value)
     }
 
     @Test func modulesInDirectoriesNest() throws {

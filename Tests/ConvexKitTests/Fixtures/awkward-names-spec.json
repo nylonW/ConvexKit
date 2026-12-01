@@ -1,0 +1,117 @@
+{
+  "functions": [
+    {
+      "identifier": "people.js:echo",
+      "functionType": "Query",
+      "visibility": {
+        "kind": "public"
+      },
+      "args": {
+        "type": "object",
+        "value": {
+          "value": {
+            "fieldType": {
+              "type": "object",
+              "value": {
+                "display-name": {
+                  "fieldType": {
+                    "type": "string"
+                  },
+                  "optional": false
+                },
+                "foo-bar": {
+                  "fieldType": {
+                    "type": "number"
+                  },
+                  "optional": false
+                },
+                "fooBar": {
+                  "fieldType": {
+                    "type": "number"
+                  },
+                  "optional": false
+                },
+                "default": {
+                  "fieldType": {
+                    "type": "boolean"
+                  },
+                  "optional": false
+                },
+                "2nd": {
+                  "fieldType": {
+                    "type": "string"
+                  },
+                  "optional": true
+                },
+                "maybe-null": {
+                  "fieldType": {
+                    "type": "union",
+                    "value": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "optional": false
+                }
+              }
+            },
+            "optional": false
+          }
+        }
+      },
+      "returns": {
+        "type": "object",
+        "value": {
+          "display-name": {
+            "fieldType": {
+              "type": "string"
+            },
+            "optional": false
+          },
+          "foo-bar": {
+            "fieldType": {
+              "type": "number"
+            },
+            "optional": false
+          },
+          "fooBar": {
+            "fieldType": {
+              "type": "number"
+            },
+            "optional": false
+          },
+          "default": {
+            "fieldType": {
+              "type": "boolean"
+            },
+            "optional": false
+          },
+          "2nd": {
+            "fieldType": {
+              "type": "string"
+            },
+            "optional": true
+          },
+          "maybe-null": {
+            "fieldType": {
+              "type": "union",
+              "value": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "optional": false
+          }
+        }
+      }
+    }
+  ]
+}

@@ -49,10 +49,18 @@ private struct Structure {
     var name: String
     var properties: [Property] = []
     var nested: [Declaration] = []
+
+    /// Whether any property is named differently from its field, so that
+    /// the names Swift would code the properties with are wrong.
+    var needsCodingKeys: Bool {
+        properties.contains { SwiftNames.unescaped($0.name) != $0.key }
+    }
 }
 
 private struct Property {
     var name: String
+    /// The name of the field in Convex, which the property is coded as.
+    var key: String
     var type: String
     /// Whether the field may be null, yet has to be present.
     var encodesNull = false
@@ -345,7 +353,8 @@ private struct Builder {
         for field in fields {
             let resolved = type(for: field.validator, named: field.name, in: &inner)
             var property = Property(
-                name: propertyNames.unique(SwiftNames.memberName(field.name)), type: resolved.name)
+                name: propertyNames.unique(SwiftNames.memberName(field.name)), key: field.name,
+                type: resolved.name)
             if field.isOptional {
                 if !resolved.isNullable { property.type += "?" }
                 property.defaultValue = "nil"
@@ -400,16 +409,16 @@ private struct Builder {
             // A document can be used in SwiftUI lists as it is, unless it has
             // an `id` field of its own.
             let isDocument =
-                structure.properties.contains { $0.name == "_id" }
+                structure.properties.contains { $0.key == "_id" }
                 && !structure.properties.contains { $0.name == "id" }
             let conformances = "Codable, Hashable, Sendable" + (isDocument ? ", Identifiable" : "")
             writer.block("\(access) struct \(structure.name): \(conformances)") { writer in
                 for property in structure.properties {
                     writer.line("\(access) var \(property.name): \(property.type)")
                 }
-                if isDocument, let id = structure.properties.first(where: { $0.name == "_id" }) {
+                if isDocument, let id = structure.properties.first(where: { $0.key == "_id" }) {
                     writer.separator()
-                    writer.line("\(access) var id: \(id.type) { _id }")
+                    writer.line("\(access) var id: \(id.type) { \(id.name) }")
                 }
 
                 writer.separator()
@@ -422,6 +431,15 @@ private struct Builder {
                     writer.block("\(access) init(\(parameters.joined(separator: ", ")))") { writer in
                         for property in structure.properties {
                             writer.line("self.\(property.name) = \(property.name)")
+                        }
+                    }
+                }
+
+                if structure.needsCodingKeys {
+                    writer.separator()
+                    writer.block("private enum CodingKeys: String, CodingKey") { writer in
+                        for property in structure.properties {
+                            writer.line("case \(property.name) = \(SwiftNames.literal(property.key))")
                         }
                     }
                 }
