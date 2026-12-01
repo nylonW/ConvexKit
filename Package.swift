@@ -11,8 +11,8 @@ import PackageDescription
 #if os(macOS)
 /// The release that has the core, and the checksum of its archive. See
 /// "Releasing" in the README.
-let coreRelease = "ffi-1"
-let coreChecksum = "e87f606bf90f6994b64824ccc20ae5ccb16e6172b6f3d8ca6adba3f3cf71aaf9"
+let coreRelease = "ffi-2"
+let coreChecksum = "c954133edd7cc3b229872cf479499a27711532254978ced55565cbce1b4e08f3"
 
 let localCore = "ConvexKitFFI.xcframework"
 let ffi: Target =
