@@ -1,5 +1,6 @@
 @testable import ConvexKit
 import Foundation
+import Observation
 import Testing
 
 @Suite(.enabled(if: Backend.isAvailable))
@@ -83,14 +84,8 @@ struct PaginatedQueryTests {
         try await waitUntil { messages.status == .exhausted || messages.results.count == 4 }
         #expect(messages.pageCount == 2)
 
-        let seen = Seen()
-        let watcher = Task { @MainActor in
-            while !Task.isCancelled {
-                seen.record(messages.results.map(\.body))
-                try await Task.sleep(for: .milliseconds(1))
-            }
-        }
-        defer { watcher.cancel() }
+        let seen = Seen { messages.results.map(\.body) }
+        defer { seen.stop() }
 
         // The first page takes in everything new, so it grows well past
         // twice its size, which is when it gets split.
@@ -151,19 +146,13 @@ struct PaginatedQueryTests {
         let other = client.paginate(Functions.page, ChannelArgs(channel: Backend.channel()), initialNumItems: 2)
         try await waitUntil { other.status == .exhausted }
 
-        let seen = Seen()
-        let watcher = Task { @MainActor in
-            while !Task.isCancelled {
-                seen.record(messages.results.map(\.body))
-                try await Task.sleep(for: .milliseconds(1))
-            }
-        }
-        defer { watcher.cancel() }
+        let seen = Seen { messages.results.map(\.body) }
+        defer { seen.stop() }
 
         try await client.mutation(Functions.send, SendArgs(channel: channel, body: "4")) { store in
             try store.insertAtTop(of: Functions.page, matching: args, .placeholder(channel: args.channel, body: "made up"))
         }
-        try await waitUntil { messages.results.map(\.body) == ["4", "3", "2"] }
+        try await waitUntil { seen.values.contains(["4", "3", "2"]) }
         #expect(seen.values.contains(["made up", "3", "2"]))
         // The made-up message and the real one never showed together.
         #expect(!seen.values.contains { $0.contains("made up") && $0.contains("4") })
@@ -183,14 +172,8 @@ struct PaginatedQueryTests {
         try await waitUntil { everyone.status == .exhausted && ada.status == .exhausted }
 
         // Both lists, as they were at the same moment.
-        let seen = Seen()
-        let watcher = Task { @MainActor in
-            while !Task.isCancelled {
-                seen.record(everyone.results.map(\.body) + ["|"] + ada.results.map(\.body))
-                try await Task.sleep(for: .milliseconds(1))
-            }
-        }
-        defer { watcher.cancel() }
+        let seen = Seen { everyone.results.map(\.body) + ["|"] + ada.results.map(\.body) }
+        defer { seen.stop() }
 
         // The mutation fails, so the update is all that happens.
         let channel = channel
@@ -219,14 +202,8 @@ struct PaginatedQueryTests {
 
         // The mutation fails, so the update is all that happens, and then
         // it's undone.
-        let seen = Seen()
-        let watcher = Task { @MainActor in
-            while !Task.isCancelled {
-                seen.record(messages.results.map(\.body))
-                try await Task.sleep(for: .milliseconds(1))
-            }
-        }
-        defer { watcher.cancel() }
+        let seen = Seen { messages.results.map(\.body) }
+        defer { seen.stop() }
         await #expect(throws: ConvexError.self) {
             try await client.mutation(Functions.sendForbidden, SendArgs(channel: args.channel, body: "x")) { store in
                 try store.updateItems(of: Functions.page, matching: args) { items in
@@ -242,7 +219,27 @@ struct PaginatedQueryTests {
 @MainActor
 private final class Seen {
     private(set) var values: [[String]] = []
-    func record(_ value: [String]) {
+    private var active = true
+    private let read: @MainActor () -> [String]
+
+    init(_ read: @escaping @MainActor () -> [String]) {
+        self.read = read
+        track()
+    }
+
+    func stop() {
+        active = false
+    }
+
+    private func track() {
+        guard active else { return }
+        let value = withObservationTracking {
+            read()
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.track()
+            }
+        }
         if values.last != value { values.append(value) }
     }
 }

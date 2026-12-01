@@ -95,8 +95,10 @@ struct OptimisticUpdateTests {
             try await client.mutation(
                 Functions.sendForbidden, SendArgs(channel: args.channel, body: "x"), optimisticUpdate: update)
         }
-        #expect(here.elements == [0, 100, 0])
-        #expect(there.elements == [0, 100, 0])
+        let hereSeen = try await here.wait(forCount: 3)
+        let thereSeen = try await there.wait(forCount: 3)
+        #expect(hereSeen == [0, 100, 0])
+        #expect(thereSeen == [0, 100, 0])
     }
 
     @Test func theUpdateShowsInAQuerySubscribedToLater() async throws {
@@ -120,6 +122,7 @@ struct OptimisticUpdateTests {
         let results = Recorder(client.subscribe(Functions.count, args))
         try await results.wait { $0 == 0 }
         try await client.mutation(Functions.send, SendArgs(channel: channel, body: "x")) { _ in throw Failure() }
+        try await results.wait { $0 == 1 }
         #expect(results.elements == [0, 1])
     }
 
@@ -132,6 +135,7 @@ struct OptimisticUpdateTests {
             try store.setQuery(Functions.count, args, 500)
             throw Failure()
         }
+        try await results.wait { $0 == 1 }
         #expect(results.elements == [0, 1])
     }
 
@@ -146,6 +150,7 @@ struct OptimisticUpdateTests {
         #expect(try store.getQuery(Functions.count, args) == nil)
         try store.setQuery(Functions.count, args, 500)
         #expect(try store.getAllQueries(Functions.count).isEmpty)
+        try await results.wait { $0 == 1 }
         try await Task.sleep(for: .milliseconds(100))
         #expect(results.elements == [0, 1])
     }

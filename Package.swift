@@ -81,7 +81,9 @@ let package = Package(
         ),
         .testTarget(
             name: "ConvexKitTests",
-            dependencies: ["ConvexKit", "ConvexKitCodegen"]
+            dependencies: ["ConvexKit", "ConvexKitSwiftUI", "ConvexKitCodegen"],
+            // Read from disk by CodegenTests, not bundled.
+            exclude: ["Fixtures"]
         ),
     ]
 )
