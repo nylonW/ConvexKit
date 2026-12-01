@@ -74,6 +74,11 @@ public enum QueryState<Output: Sendable>: Sendable {
 /// }
 /// ```
 public final class ConvexClient: Sendable {
+    /// The Convex deployment URL this client connects to.
+    public let deploymentURL: URL
+    /// The base URL used for Convex HTTP Actions (defaults to `.convex.cloud` → `.convex.site`).
+    public let httpActionsURL: URL
+
     let core: FfiClient
     let bridge: Bridge
     let queryCache: QueryCache
@@ -110,17 +115,25 @@ public final class ConvexClient: Sendable {
     ///
     /// - Parameters:
     ///   - deploymentURL: The Convex deployment URL (e.g. `https://happy-animal-123.convex.cloud`).
+    ///   - httpActionsURL: Optional explicit base URL for HTTP Actions. Defaults to deriving `.convex.site` from `.convex.cloud`.
     ///   - queryCache: Controls keep-alive caching of idle query subscriptions. Defaults to ``QueryCacheConfiguration/default``.
     ///   - snapshotStore: Optional persistent store used for queries opted into cold-start persistence (`persist: true`).
     ///   - snapshotNamespace: Namespace isolating snapshots per user or session. Defaults to `"default"`.
     ///   - autoReconnectOnNetworkChange: On Apple platforms, uses `NWPathMonitor` to trigger an immediate reconnect when network connectivity recovers or changes interfaces. Defaults to `true`.
     public init(
         deploymentURL: String,
+        httpActionsURL: URL? = nil,
         queryCache: QueryCacheConfiguration = .default,
         snapshotStore: (any ConvexSnapshotStore)? = nil,
         snapshotNamespace: String = "default",
         autoReconnectOnNetworkChange: Bool = true
     ) throws {
+        guard let parsedURL = URL(string: deploymentURL), parsedURL.scheme != nil, parsedURL.host != nil else {
+            throw ConvexClientError(message: "Invalid deployment URL: \(deploymentURL)")
+        }
+        self.deploymentURL = parsedURL
+        self.httpActionsURL = httpActionsURL ?? Self.deriveHTTPActionsURL(from: parsedURL)
+
         let bridge = Bridge()
         self.bridge = bridge
         self.snapshotStore = snapshotStore
@@ -145,6 +158,7 @@ public final class ConvexClient: Sendable {
 
     public convenience init(
         deploymentURL: URL,
+        httpActionsURL: URL? = nil,
         queryCache: QueryCacheConfiguration = .default,
         snapshotStore: (any ConvexSnapshotStore)? = nil,
         snapshotNamespace: String = "default",
@@ -152,6 +166,7 @@ public final class ConvexClient: Sendable {
     ) throws {
         try self.init(
             deploymentURL: deploymentURL.absoluteString,
+            httpActionsURL: httpActionsURL,
             queryCache: queryCache,
             snapshotStore: snapshotStore,
             snapshotNamespace: snapshotNamespace,
