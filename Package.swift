@@ -54,6 +54,7 @@ let package = Package(
     products: [
         .library(name: "ConvexKit", targets: ["ConvexKit"]),
         .library(name: "ConvexKitSwiftUI", targets: ["ConvexKitSwiftUI"]),
+        .library(name: "ConvexKitAgent", targets: ["ConvexKitAgent"]),
         .executable(name: "convexkit-codegen", targets: ["convexkit-codegen"]),
     ],
     targets: [
@@ -73,6 +74,11 @@ let package = Package(
             name: "ConvexKitSwiftUI",
             dependencies: ["ConvexKit"]
         ),
+        // Swift port of @convex-dev/agent/react (streaming UI messages & optimistic send).
+        .target(
+            name: "ConvexKitAgent",
+            dependencies: ["ConvexKit", "ConvexKitSwiftUI"]
+        ),
         // Writes typed declarations of a deployment's functions.
         .target(name: "ConvexKitCodegen"),
         .executableTarget(
@@ -81,7 +87,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ConvexKitTests",
-            dependencies: ["ConvexKit", "ConvexKitSwiftUI", "ConvexKitCodegen"],
+            dependencies: ["ConvexKit", "ConvexKitSwiftUI", "ConvexKitAgent", "ConvexKitCodegen"],
             // Read from disk by CodegenTests, not bundled.
             exclude: ["Fixtures"]
         ),

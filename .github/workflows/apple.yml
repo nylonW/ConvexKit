@@ -61,6 +61,8 @@ jobs:
       - name: Build for iOS devices
         run: >
           xcodebuild build -scheme ConvexKitSwiftUI -destination "generic/platform=iOS"
+          -derivedDataPath "$RUNNER_TEMP/derived" 2>&1 | tee -a "$LOG" &&
+          xcodebuild build -scheme ConvexKitAgent -destination "generic/platform=iOS"
           -derivedDataPath "$RUNNER_TEMP/derived" 2>&1 | tee -a "$LOG"
 
       # Shows on the page of the run, without opening the log.
@@ -101,6 +103,8 @@ jobs:
       - name: Build for iOS devices
         run: >
           xcodebuild build -scheme ConvexKitSwiftUI -destination "generic/platform=iOS"
+          -derivedDataPath "$RUNNER_TEMP/derived" 2>&1 | tee -a "$LOG" &&
+          xcodebuild build -scheme ConvexKitAgent -destination "generic/platform=iOS"
           -derivedDataPath "$RUNNER_TEMP/derived" 2>&1 | tee -a "$LOG"
 
       - name: Report what failed

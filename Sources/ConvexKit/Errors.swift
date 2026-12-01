@@ -18,6 +18,11 @@ public struct ConvexError: Error, Sendable, Hashable {
     /// What the function passed to `ConvexError`.
     public let data: ConvexValue
 
+    public init(message: String, data: ConvexValue) {
+        self.message = message
+        self.data = data
+    }
+
     public func decodeData<T: Decodable>(_ type: T.Type = T.self) throws -> T {
         try data.decode(type)
     }
@@ -29,12 +34,20 @@ public struct ConvexError: Error, Sendable, Hashable {
 /// limit. In production deployments the message doesn't say which.
 public struct ConvexFunctionError: Error, Sendable, Hashable {
     public let message: String
+
+    public init(message: String) {
+        self.message = message
+    }
 }
 
 /// The client couldn't make a call, for example because a function's name is
 /// malformed or its arguments aren't an object.
 public struct ConvexClientError: Error, Sendable, Hashable {
     public let message: String
+
+    public init(message: String) {
+        self.message = message
+    }
 }
 
 extension ConvexError: LocalizedError {
