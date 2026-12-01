@@ -82,3 +82,21 @@ struct GeneratedAPITests {
         #expect(seen.map { $0.map(\.id) } == [[], [Id("made up")], [id]])
     }
 }
+
+@Suite(.enabled(if: Backend.isAvailable))
+@MainActor
+struct GeneratedPaginationTests {
+    @Test func aPaginatedQueryHasTypedItemsAndNoPaginationOptions() async throws {
+        let client = try Backend.client()
+        let channel = Backend.channel()
+        try await client.mutation(API.messages.sendMany, .init(bodies: ["a", "b", "c"], channel: channel))
+
+        let messages = client.paginate(API.messages.typedPage, .init(channel: channel), initialNumItems: 2)
+        try await waitUntil { messages.status == .canLoadMore }
+        let first: API.Doc.messages = try #require(messages.results.first)
+        #expect(first.body == "c")
+        messages.loadMore(2)
+        try await waitUntil { messages.status == .exhausted }
+        #expect(messages.results.map(\.body) == ["c", "b", "a"])
+    }
+}

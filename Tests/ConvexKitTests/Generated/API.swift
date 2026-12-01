@@ -16,8 +16,8 @@ public enum API {
         /// The query `messages:list`.
         public static let list = QueryReference<ListArgs, [API.Doc.messages]>("messages:list")
 
-        /// The query `messages:page`.
-        public static let page = QueryReference<PageArgs, ConvexValue>("messages:page")
+        /// The paginated query `messages:page`.
+        public static let page = PaginatedQueryReference<PageArgs, ConvexValue>("messages:page")
 
         /// The mutation `messages:remove`.
         public static let remove = MutationReference<RemoveArgs, ConvexNull>("messages:remove")
@@ -33,6 +33,9 @@ public enum API {
 
         /// The mutation `messages:sendMany`.
         public static let sendMany = MutationReference<SendManyArgs, ConvexNull>("messages:sendMany")
+
+        /// The paginated query `messages:typedPage`.
+        public static let typedPage = PaginatedQueryReference<TypedPageArgs, API.Doc.messages>("messages:typedPage")
 
         public struct CountArgs: Codable, Hashable, Sendable {
             public var channel: String
@@ -52,39 +55,9 @@ public enum API {
 
         public struct PageArgs: Codable, Hashable, Sendable {
             public var channel: String
-            public var paginationOpts: PaginationOpts
 
-            public init(channel: String, paginationOpts: PaginationOpts) {
+            public init(channel: String) {
                 self.channel = channel
-                self.paginationOpts = paginationOpts
-            }
-
-            public struct PaginationOpts: Codable, Hashable, Sendable {
-                public var cursor: String?
-                public var endCursor: String?
-                public var id: Double?
-                public var maximumBytesRead: Double?
-                public var maximumRowsRead: Double?
-                public var numItems: Double
-
-                public init(cursor: String?, endCursor: String? = nil, id: Double? = nil, maximumBytesRead: Double? = nil, maximumRowsRead: Double? = nil, numItems: Double) {
-                    self.cursor = cursor
-                    self.endCursor = endCursor
-                    self.id = id
-                    self.maximumBytesRead = maximumBytesRead
-                    self.maximumRowsRead = maximumRowsRead
-                    self.numItems = numItems
-                }
-
-                public func encode(to encoder: any Encoder) throws {
-                    var container = encoder.container(keyedBy: CodingKeys.self)
-                    try container.encode(cursor, forKey: .cursor)
-                    try container.encodeIfPresent(endCursor, forKey: .endCursor)
-                    try container.encodeIfPresent(id, forKey: .id)
-                    try container.encodeIfPresent(maximumBytesRead, forKey: .maximumBytesRead)
-                    try container.encodeIfPresent(maximumRowsRead, forKey: .maximumRowsRead)
-                    try container.encode(numItems, forKey: .numItems)
-                }
             }
         }
 
@@ -134,6 +107,14 @@ public enum API {
 
             public init(bodies: [String], channel: String) {
                 self.bodies = bodies
+                self.channel = channel
+            }
+        }
+
+        public struct TypedPageArgs: Codable, Hashable, Sendable {
+            public var channel: String
+
+            public init(channel: String) {
                 self.channel = channel
             }
         }

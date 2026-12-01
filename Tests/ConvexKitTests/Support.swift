@@ -38,6 +38,11 @@ struct SendArgs: Codable, Hashable, Sendable {
     var author: String?
 }
 
+struct SendManyArgs: Codable, Hashable, Sendable {
+    var channel: String
+    var bodies: [String]
+}
+
 enum Functions {
     static let list = QueryReference<ChannelArgs, [Message]>("messages:list")
     static let count = QueryReference<ChannelArgs, Int>("messages:count")
@@ -45,6 +50,8 @@ enum Functions {
     static let sendForbidden = MutationReference<SendArgs, ConvexNull>("messages:sendForbidden")
     static let sendBroken = MutationReference<SendArgs, ConvexNull>("messages:sendBroken")
     static let noArgs = QueryReference<NoArgs, String>("types:noArgs")
+    static let page = PaginatedQueryReference<ChannelArgs, Message>("messages:page")
+    static let sendMany = MutationReference<SendManyArgs, ConvexNull>("messages:sendMany")
 }
 
 extension Message {

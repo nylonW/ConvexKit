@@ -19,6 +19,10 @@ import Foundation
 /// | a union of objects told apart by a literal field | an enum with payloads |
 /// | `v.null()` | `ConvexNull` |
 /// | `v.any()`, any other union, no validator | `ConvexValue` |
+///
+/// A query that takes `paginationOpts` gets a `PaginatedQueryReference`. Its
+/// argument type leaves `paginationOpts` out, since the client fills that
+/// in, and its item type comes from the `page` field of what it returns.
 public struct Generator {
     /// The name of the enum everything is nested in.
     public var namespace = "API"
@@ -123,23 +127,44 @@ private struct Builder {
             }
 
             let typeName = SwiftNames.typeName(export)
+            var argumentFields: [Validator.Field]?
+            if case .object(let fields)? = function.args { argumentFields = fields }
+            // A query that takes the options `.paginate()` needs is loaded a
+            // page at a time, with the client supplying those options.
+            let isPaginated = kind == "QueryReference" && argumentFields?.contains(where: Self.isPaginationOptions) == true
+            if isPaginated { argumentFields?.removeAll(where: Self.isPaginationOptions) }
+
             let args: String
-            switch function.args {
-            case .object(let fields)? where fields.isEmpty:
+            switch argumentFields {
+            case let fields? where fields.isEmpty:
                 args = "NoArgs"
-            case .object(let fields)?:
+            case let fields?:
                 args = structure(fields, named: "\(typeName)Args", in: &module.scope)
-            default:
+            case nil:
                 args = "[String: ConvexValue]"
             }
-            let output = function.returns.map { type(for: $0, named: "\(typeName)Result", in: &module.scope).name }
+
+            let output: String
+            if isPaginated {
+                if case .object(let fields)? = function.returns,
+                    case .array(let item)? = fields.first(where: { $0.name == "page" })?.validator
+                {
+                    output = type(for: item, named: "\(typeName)Item", in: &module.scope).name
+                } else {
+                    output = "ConvexValue"
+                }
+            } else {
+                output =
+                    function.returns.map { type(for: $0, named: "\(typeName)Result", in: &module.scope).name }
+                    ?? "ConvexValue"
+            }
             module.functions.append(
                 FunctionReference(
                     member: module.members.unique(SwiftNames.memberName(export)),
-                    kind: kind,
+                    kind: isPaginated ? "PaginatedQueryReference" : kind,
                     name: "\(path):\(export)",
                     args: args,
-                    output: output ?? "ConvexValue"))
+                    output: output))
         }
 
         var writer = Writer(accessLevel: accessLevel)
@@ -177,6 +202,13 @@ private struct Builder {
             }
         }
         return writer.text
+    }
+
+    /// Whether a field is the `paginationOpts` argument of a paginated query.
+    private static func isPaginationOptions(_ field: Validator.Field) -> Bool {
+        guard field.name == "paginationOpts", case .object(let options) = field.validator else { return false }
+        let names = Set(options.map(\.name))
+        return names.isSuperset(of: ["numItems", "cursor"])
     }
 
     private mutating func type(
@@ -334,7 +366,9 @@ private struct Builder {
     private func write(_ module: Module, to writer: inout Writer) {
         for function in module.functions {
             writer.separator()
-            let kind = function.kind.dropLast("Reference".count).lowercased()
+            let kind =
+                function.kind == "PaginatedQueryReference"
+                ? "paginated query" : function.kind.dropLast("Reference".count).lowercased()
             writer.line("/// The \(kind) `\(function.name)`.")
             writer.line(
                 "\(writer.accessLevel) static let \(function.member) = "

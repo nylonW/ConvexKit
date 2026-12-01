@@ -44,6 +44,32 @@ export const page = query({
   },
 });
 
+// The same, with a validator for what it returns, so the code generator
+// knows the type of the items.
+export const typedPage = query({
+  args: { channel: v.string(), paginationOpts: paginationOptsValidator },
+  returns: v.object({
+    page: v.array(message),
+    isDone: v.boolean(),
+    continueCursor: v.string(),
+    splitCursor: v.optional(v.union(v.string(), v.null())),
+    pageStatus: v.optional(
+      v.union(
+        v.literal("SplitRecommended"),
+        v.literal("SplitRequired"),
+        v.null(),
+      ),
+    ),
+  }),
+  handler: async (ctx, { channel, paginationOpts }) => {
+    return await ctx.db
+      .query("messages")
+      .withIndex("by_channel", (q) => q.eq("channel", channel))
+      .order("desc")
+      .paginate(paginationOpts);
+  },
+});
+
 export const send = mutation({
   args: {
     channel: v.string(),

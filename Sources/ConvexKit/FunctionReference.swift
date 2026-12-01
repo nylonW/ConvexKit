@@ -39,6 +39,21 @@ public struct ActionReference<Args: Encodable & Sendable, Output: Decodable & Se
     }
 }
 
+/// A Convex query that returns its results a page at a time.
+///
+/// That's a query that takes `paginationOpts` and returns what
+/// `.paginate(paginationOpts)` gives. `Args` are its other arguments, and
+/// `Item` is one element of a page. Load it with
+/// ``ConvexClient/paginate(_:_:initialNumItems:)``.
+public struct PaginatedQueryReference<Args: Encodable & Sendable, Item: Decodable & Sendable>: Sendable, Hashable {
+    /// The function's name, like `"messages:page"`.
+    public let name: String
+
+    public init(_ name: String) {
+        self.name = name
+    }
+}
+
 /// The arguments of a function that takes none.
 public struct NoArgs: Codable, Hashable, Sendable {
     public init() {}
