@@ -33,15 +33,15 @@ let ffi: Target = .target(
 
 let package = Package(
     name: "ConvexKit",
+    // The versions that have the Observation framework. The XCFramework is
+    // built for iOS and macOS so far.
     platforms: [
         .iOS(.v17),
         .macOS(.v14),
-        .tvOS(.v17),
-        .watchOS(.v10),
-        .visionOS(.v1),
     ],
     products: [
         .library(name: "ConvexKit", targets: ["ConvexKit"]),
+        .library(name: "ConvexKitSwiftUI", targets: ["ConvexKitSwiftUI"]),
         .executable(name: "convexkit-codegen", targets: ["convexkit-codegen"]),
     ],
     targets: [
@@ -55,6 +55,11 @@ let package = Package(
         .target(
             name: "ConvexKit",
             dependencies: ["ConvexKitBindings"]
+        ),
+        // Property wrappers for SwiftUI views. Empty where there's no SwiftUI.
+        .target(
+            name: "ConvexKitSwiftUI",
+            dependencies: ["ConvexKit"]
         ),
         // Writes typed declarations of a deployment's functions.
         .target(name: "ConvexKitCodegen"),

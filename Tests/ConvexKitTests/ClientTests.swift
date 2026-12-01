@@ -138,7 +138,31 @@ struct ClientTests {
         #expect(client.connectionState == .connected)
     }
 
+    @Test func theTokenProviderIsAskedForAToken() async throws {
+        let calls = Calls()
+        // Returning nil means signed out, which this deployment accepts.
+        await client.setAuth { forceRefresh in
+            calls.add(forceRefresh)
+            return nil
+        }
+        let calls2 = calls
+        try await withTimeout {
+            while calls2.values.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        #expect(calls.values == [false])
+        #expect(try await client.query(Functions.noArgs) == "no arguments")
+        await client.clearAuth()
+        #expect(try await client.query(Functions.noArgs) == "no arguments")
+    }
+
     @Test func anInvalidURLIsRejected() {
         #expect(throws: ConvexClientError.self) { try ConvexClient(deploymentURL: "not a url") }
     }
+}
+
+private final class Calls: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [Bool] = []
+    var values: [Bool] { lock.withLock { recorded } }
+    func add(_ value: Bool) { lock.withLock { recorded.append(value) } }
 }
