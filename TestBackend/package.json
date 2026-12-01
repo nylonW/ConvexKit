@@ -1,0 +1,8 @@
+{
+  "name": "convexkit-test-backend",
+  "private": true,
+  "description": "The Convex functions ConvexKit's integration tests run against",
+  "dependencies": {
+    "convex": "^1.51.0"
+  }
+}

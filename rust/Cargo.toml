@@ -1,0 +1,54 @@
+[package]
+name = "convexkit-ffi"
+description = "The Rust core of ConvexKit: the Convex client, exposed to Swift with UniFFI"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "convexkit_ffi"
+crate-type = [ "staticlib", "lib" ]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = [ "bindgen" ]
+
+[features]
+bindgen = [ "uniffi/cli" ]
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+futures = "0.3"
+thiserror = "2"
+tokio = { version = "1", features = [ "rt-multi-thread", "sync", "macros" ] }
+uniffi = "0.33"
+
+# convex is the fork of convex-rs with optimistic updates, checked out next to
+# this repository. See the README.
+#
+# Apple platforms use the system's TLS. Elsewhere rustls is used rather than
+# OpenSSL, which would clash with the copy Foundation loads on Linux.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+convex = { path = "../../convex-rs", default-features = false, features = [ "native-tls" ] }
+
+[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+convex = { path = "../../convex-rs", default-features = false, features = [ "rustls-tls-webpki-roots" ] }
+rustls = { version = "0.23", default-features = false, features = [ "ring", "std" ] }
+
+[dev-dependencies]
+convex_sync_types = { path = "../../convex-rs/sync_types" }
+maplit = "1"
+serde_json = "1"
+tokio = { version = "1", features = [ "full" ] }
+tokio-tungstenite = "0.28"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "debuginfo"
+
+[workspace]

@@ -1,0 +1,5 @@
+.build/
+.swiftpm/
+*.xcframework/
+node_modules/
+.env.local

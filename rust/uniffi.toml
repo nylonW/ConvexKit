@@ -1,0 +1,5 @@
+[bindings.swift]
+module_name = "ConvexKitBindings"
+ffi_module_name = "ConvexKitFFI"
+ffi_module_filename = "ConvexKitFFI"
+generate_module_map = false

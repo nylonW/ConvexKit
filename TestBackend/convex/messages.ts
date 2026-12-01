@@ -1,0 +1,95 @@
+import { paginationOptsValidator } from "convex/server";
+import { ConvexError, v } from "convex/values";
+import { mutation, query } from "./_generated/server";
+
+const message = v.object({
+  _id: v.id("messages"),
+  _creationTime: v.number(),
+  channel: v.string(),
+  body: v.string(),
+  author: v.optional(v.string()),
+});
+
+export const list = query({
+  args: { channel: v.string() },
+  returns: v.array(message),
+  handler: async (ctx, { channel }) => {
+    return await ctx.db
+      .query("messages")
+      .withIndex("by_channel", (q) => q.eq("channel", channel))
+      .collect();
+  },
+});
+
+export const count = query({
+  args: { channel: v.string() },
+  returns: v.number(),
+  handler: async (ctx, { channel }) => {
+    const messages = await ctx.db
+      .query("messages")
+      .withIndex("by_channel", (q) => q.eq("channel", channel))
+      .collect();
+    return messages.length;
+  },
+});
+
+export const page = query({
+  args: { channel: v.string(), paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { channel, paginationOpts }) => {
+    return await ctx.db
+      .query("messages")
+      .withIndex("by_channel", (q) => q.eq("channel", channel))
+      .order("desc")
+      .paginate(paginationOpts);
+  },
+});
+
+export const send = mutation({
+  args: {
+    channel: v.string(),
+    body: v.string(),
+    author: v.optional(v.string()),
+  },
+  returns: v.id("messages"),
+  handler: async (ctx, args) => {
+    return await ctx.db.insert("messages", args);
+  },
+});
+
+export const sendMany = mutation({
+  args: { channel: v.string(), bodies: v.array(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, { channel, bodies }) => {
+    for (const body of bodies) {
+      await ctx.db.insert("messages", { channel, body });
+    }
+    return null;
+  },
+});
+
+export const remove = mutation({
+  args: { id: v.id("messages") },
+  returns: v.null(),
+  handler: async (ctx, { id }) => {
+    await ctx.db.delete(id);
+    return null;
+  },
+});
+
+// Always fails, with data for the client.
+export const sendForbidden = mutation({
+  args: { channel: v.string(), body: v.string() },
+  returns: v.null(),
+  handler: async (_ctx, { channel }) => {
+    throw new ConvexError({ code: "forbidden", channel });
+  },
+});
+
+// Always fails, without data.
+export const sendBroken = mutation({
+  args: { channel: v.string(), body: v.string() },
+  returns: v.null(),
+  handler: async () => {
+    throw new Error("this mutation is broken");
+  },
+});
