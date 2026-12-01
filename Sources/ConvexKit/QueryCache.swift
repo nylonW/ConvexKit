@@ -80,7 +80,7 @@ final class QueryCache: @unchecked Sendable {
         }
     }
 
-    private let core: FfiClient
+    private let core: any ClientTransport
     private let bridge: Bridge
     let configuration: QueryCacheConfiguration
 
@@ -89,7 +89,7 @@ final class QueryCache: @unchecked Sendable {
     private var nextObserverID: UInt64 = 1
     private var nextIdleOrder: UInt64 = 1
 
-    init(core: FfiClient, bridge: Bridge, configuration: QueryCacheConfiguration) {
+    init(core: any ClientTransport, bridge: Bridge, configuration: QueryCacheConfiguration) {
         self.core = core
         self.bridge = bridge
         self.configuration = configuration

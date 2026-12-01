@@ -79,7 +79,7 @@ public final class ConvexClient: Sendable {
     /// The base URL used for Convex HTTP Actions (defaults to `.convex.cloud` → `.convex.site`).
     public let httpActionsURL: URL
 
-    let core: FfiClient
+    let core: any ClientTransport
     let bridge: Bridge
     let queryCache: QueryCache
     let snapshotStore: (any ConvexSnapshotStore)?
@@ -107,6 +107,26 @@ public final class ConvexClient: Sendable {
             get { lock.withLock { value } }
             set { lock.withLock { value = newValue } }
         }
+    }
+
+    init(
+        transport: any ClientTransport,
+        deploymentURL: URL,
+        httpActionsURL: URL? = nil,
+        queryCache: QueryCacheConfiguration = .default,
+        snapshotStore: (any ConvexSnapshotStore)? = nil,
+        snapshotNamespace: String = "default",
+        onBridgeReady: ((Bridge) -> Void)? = nil
+    ) {
+        self.deploymentURL = deploymentURL
+        self.httpActionsURL = httpActionsURL ?? Self.deriveHTTPActionsURL(from: deploymentURL)
+        let bridge = Bridge()
+        self.bridge = bridge
+        self.core = transport
+        self.snapshotStore = snapshotStore
+        self.namespaceBox = NamespaceBox(snapshotNamespace)
+        self.queryCache = QueryCache(core: transport, bridge: bridge, configuration: queryCache)
+        onBridgeReady?(bridge)
     }
 
     /// Starts connecting to the deployment at `deploymentURL`.

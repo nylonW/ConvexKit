@@ -27,5 +27,5 @@ scripts/test-backend.sh start
 CONVEXKIT_TEST_URL="http://127.0.0.1:3210" swift test --manifest-cache none "$@"
 
 if [ "$is_macos" = true ] && [ "$#" -eq 0 ]; then
-  swift test --manifest-cache none --skip-build --filter 'Convex(Paginated)?QueryTests|ConvexUIMessagesSwiftUITests'
+  swift test --manifest-cache none --skip-build --filter 'Convex(Paginated)?QueryTests|ConvexUIMessagesSwiftUITests|PreviewSwiftUITests'
 fi

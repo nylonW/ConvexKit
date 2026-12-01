@@ -242,9 +242,9 @@ final class Bridge: FfiQueryListener, FfiConnectionListener, @unchecked Sendable
 final class SubscriptionToken: Sendable {
     private let id: UInt64
     private let bridge: Bridge
-    private let core: FfiClient
+    private let core: any ClientTransport
 
-    init(core: FfiClient, bridge: Bridge, name: String, args: [String: FfiValue], handler: Bridge.Handler) {
+    init(core: any ClientTransport, bridge: Bridge, name: String, args: [String: FfiValue], handler: Bridge.Handler) {
         self.core = core
         self.bridge = bridge
         id = bridge.addHandler(handler)
