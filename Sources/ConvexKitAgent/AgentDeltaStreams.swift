@@ -24,13 +24,19 @@ public final class AgentDeltaStreams {
     @ObservationIgnored private let client: ConvexClient
     @ObservationIgnored private let queryName: String
     @ObservationIgnored private let baseArgs: [String: ConvexValue]
+    @ObservationIgnored private let threadId: String?
 
     @ObservationIgnored private var isEnabled: Bool
+    @ObservationIgnored private var requestedStartOrder: Int
     @ObservationIgnored private var roundedStartOrder: Int
     @ObservationIgnored private var listTask: Task<Void, Never>?
     @ObservationIgnored private var deltasTask: Task<Void, Never>?
+    @ObservationIgnored private var listGeneration: UInt64 = 0
+    @ObservationIgnored private var deltasGeneration: UInt64 = 0
     @ObservationIgnored private var subscribedCursors: [AgentStreamCursor] = []
     @ObservationIgnored private var streamStates: [String: AgentStreamChunkState] = [:]
+
+    var currentStartOrder: Int { roundedStartOrder }
 
     public init<Args: Encodable & Sendable>(
         client: ConvexClient,
@@ -46,8 +52,15 @@ public final class AgentDeltaStreams {
         self.client = client
         self.queryName = query.name
         self.baseArgs = fields
+        if case .string(let threadId)? = fields["threadId"] {
+            self.threadId = threadId
+        } else {
+            self.threadId = nil
+        }
         self.isEnabled = enabled
-        self.roundedStartOrder = Self.roundStartOrder(startOrder)
+        let initialRounded = Self.roundStartOrder(startOrder)
+        self.requestedStartOrder = initialRounded
+        self.roundedStartOrder = initialRounded
         if enabled {
             startListSubscription()
         }
@@ -70,13 +83,25 @@ public final class AgentDeltaStreams {
         }
     }
 
-    /// Updates `startOrder` (rounded down to a multiple of 10 for cache friendliness).
+    /// Updates the desired `startOrder` floor (rounded down to a multiple of 10
+    /// for cache friendliness). The effective floor never advances past any
+    /// currently active stream so in-flight replies are never dropped across
+    /// multiple-of-10 boundaries.
     public func updateStartOrder(_ startOrder: Int) {
-        let rounded = Self.roundStartOrder(startOrder)
-        guard rounded != roundedStartOrder else { return }
-        roundedStartOrder = rounded
-        if isEnabled {
-            startListSubscription()
+        requestedStartOrder = Self.roundStartOrder(startOrder)
+        reconcileStartOrder()
+    }
+
+    /// Re-subscribes the active stream list and delta subscriptions without
+    /// clearing other cached queries on the client.
+    public func retry() {
+        guard isEnabled else { return }
+        let ref = QueryReference<[String: ConvexValue], AgentStreamQueryResponse>(queryName)
+        let listArgs = makeStreamQueryArgs(.list(startOrder: roundedStartOrder))
+        try? client.retry(ref, listArgs)
+        if !subscribedCursors.isEmpty {
+            let deltaArgs = makeStreamQueryArgs(.deltas(cursors: subscribedCursors))
+            try? client.retry(ref, deltaArgs)
         }
     }
 
@@ -86,11 +111,25 @@ public final class AgentDeltaStreams {
         max(0, (startOrder / 10) * 10)
     }
 
+    private func reconcileStartOrder() {
+        let minActiveRounded = streamStates.values
+            .map { Self.roundStartOrder($0.streamMessage.order) }
+            .min()
+        let effective = minActiveRounded.map { min(requestedStartOrder, $0) } ?? requestedStartOrder
+        guard effective != roundedStartOrder else { return }
+        roundedStartOrder = effective
+        if isEnabled {
+            startListSubscription()
+        }
+    }
+
     private func stopAll() {
         listTask?.cancel()
         listTask = nil
+        listGeneration += 1
         deltasTask?.cancel()
         deltasTask = nil
+        deltasGeneration += 1
         subscribedCursors = []
         activeStreams = []
         streamStates.removeAll()
@@ -99,12 +138,14 @@ public final class AgentDeltaStreams {
 
     private func startListSubscription() {
         listTask?.cancel()
+        listGeneration += 1
+        let generation = listGeneration
         let args = makeStreamQueryArgs(.list(startOrder: roundedStartOrder))
         let ref = QueryReference<[String: ConvexValue], AgentStreamQueryResponse>(queryName)
         let stream = client.watch(ref, args)
         listTask = Task { @MainActor [weak self] in
             for await state in stream {
-                guard let self, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled, self.listGeneration == generation else { return }
                 if case .success(let response) = state,
                     case .list(let listMessages)? = response.streams
                 {
@@ -129,18 +170,23 @@ public final class AgentDeltaStreams {
                 existing.updateMetadata(streamMsg)
                 streamStates[streamMsg.streamId] = existing
             } else {
-                streamStates[streamMsg.streamId] = AgentStreamChunkState(streamMessage: streamMsg)
+                streamStates[streamMsg.streamId] = AgentStreamChunkState(
+                    streamMessage: streamMsg,
+                    threadId: threadId
+                )
             }
         }
 
         rebuildMessages()
         syncDeltasSubscription()
+        reconcileStartOrder()
     }
 
     private func syncDeltasSubscription() {
         guard isEnabled, !activeStreams.isEmpty else {
             deltasTask?.cancel()
             deltasTask = nil
+            deltasGeneration += 1
             subscribedCursors = []
             return
         }
@@ -158,12 +204,14 @@ public final class AgentDeltaStreams {
         subscribedCursors = desiredCursors
 
         deltasTask?.cancel()
+        deltasGeneration += 1
+        let generation = deltasGeneration
         let args = makeStreamQueryArgs(.deltas(cursors: desiredCursors))
         let ref = QueryReference<[String: ConvexValue], AgentStreamQueryResponse>(queryName)
         let stream = client.watch(ref, args)
         deltasTask = Task { @MainActor [weak self] in
             for await state in stream {
-                guard let self, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled, self.deltasGeneration == generation else { return }
                 if case .success(let response) = state,
                     case .deltas(let deltas)? = response.streams
                 {

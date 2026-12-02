@@ -56,6 +56,7 @@ public final class ObservedQuery<Output: Decodable & Sendable> {
     @ObservationIgnored private var lease: SubscriptionLease?
     @ObservationIgnored private weak var client: ConvexClient?
     @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var boundQuery: (name: String, args: [String: ConvexValue])?
 
     /// A query that isn't subscribed to anything, and stays loading.
     init(client: ConvexClient? = nil, previousValue: Output? = nil) {
@@ -88,6 +89,7 @@ public final class ObservedQuery<Output: Decodable & Sendable> {
         let retained = keepPrevious ? value : nil
         lease?.cancel()
         lease = nil
+        boundQuery = nil
         generation += 1
         state = .loading
         previousValue = retained
@@ -95,10 +97,19 @@ public final class ObservedQuery<Output: Decodable & Sendable> {
         bind(client: client, query: query, args: args, keepPrevious: keepPrevious, persist: persist)
     }
 
+    /// Retries this query by tearing down and re-subscribing only this query's
+    /// underlying subscription without affecting other cached queries.
+    public func retry() {
+        guard let client, let boundQuery, lease != nil else { return }
+        state = .loading
+        client.queryCache.retry(name: boundQuery.name, args: boundQuery.args)
+    }
+
     /// Stops updating, as of now. The last state stays readable.
     public func cancel() {
         lease?.cancel()
         lease = nil
+        boundQuery = nil
         generation += 1
     }
 
@@ -121,6 +132,7 @@ public final class ObservedQuery<Output: Decodable & Sendable> {
         let currentGeneration = generation
         let snapshotNamespace = client.snapshotNamespace
         let queryName = query.name
+        boundQuery = (name: queryName, args: convexArgs)
 
         let (lease, initialState) = client.queryCache.acquire(
             name: queryName,

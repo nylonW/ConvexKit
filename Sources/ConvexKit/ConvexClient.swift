@@ -287,6 +287,25 @@ public final class ConvexClient: Sendable {
 
     // MARK: Query Cache & Snapshots
 
+    /// Evicts any cached state or error for `(query, args)` and re-subscribes
+    /// active observers without affecting other cached queries.
+    ///
+    /// Use this to recover a single failed query subscription instead of
+    /// calling ``clearQueryCache()``, which evicts unrelated idle screens.
+    public func retry<Args, Output>(
+        _ query: QueryReference<Args, Output>,
+        _ args: Args
+    ) throws {
+        let convexArgs = try encodeConvexArgs(args, for: query.name)
+        queryCache.retry(name: query.name, args: convexArgs)
+    }
+
+    /// Evicts any cached state or error for a no-arg `query` and re-subscribes
+    /// active observers without affecting other cached queries.
+    public func retry<Output>(_ query: QueryReference<NoArgs, Output>) throws {
+        try retry(query, NoArgs())
+    }
+
     /// Evicts all currently idle keep-alive subscriptions from the in-memory
     /// query cache. Active subscriptions are unaffected.
     public func clearQueryCache() {
@@ -566,5 +585,5 @@ private final class OrderedStateDelivery: @unchecked Sendable {
 }
 
 enum ConvexKitVersion {
-    static let current = "0.2.2"
+    static let current = "0.2.3"
 }

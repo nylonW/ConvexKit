@@ -79,10 +79,21 @@ public final class AgentUIMessages {
         trackingActive = false
     }
 
+    var currentStreamStartOrder: Int? { deltaStreams?.currentStartOrder }
+
     /// Loads another page of persisted messages.
     @discardableResult
     public func loadMore(_ numItems: Int) -> Bool {
         paginated.loadMore(numItems)
+    }
+
+    /// Retries failed page subscriptions and refreshes active delta streams
+    /// without affecting other cached queries on the client.
+    public func retry() {
+        paginated.retry()
+        if stream {
+            deltaStreams?.retry()
+        }
     }
 
     private func observeStartOrder() {
@@ -94,8 +105,8 @@ public final class AgentUIMessages {
                 self?.observeStartOrder()
             }
         }
-        if let maxOrder = items.map(\.order).max() {
-            deltaStreams?.updateStartOrder(maxOrder)
+        if let minOrder = items.map(\.order).min() {
+            deltaStreams?.updateStartOrder(minOrder)
         }
     }
 }

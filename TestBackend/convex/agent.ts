@@ -94,7 +94,7 @@ export const listMessages = query({
       ...result,
       page: result.page.map((m) => ({
         id: m._id,
-        key: `${m.order}-${m.stepOrder}`,
+        key: `${threadId}-${m.order}-${m.stepOrder}`,
         order: m.order,
         stepOrder: m.stepOrder,
         role: m.role,
@@ -198,6 +198,31 @@ export const finishStream = mutation({
       status: "success",
       text,
       parts,
+      agentName,
+    });
+    return null;
+  },
+});
+
+export const insertMessage = mutation({
+  args: {
+    threadId: v.string(),
+    order: v.number(),
+    stepOrder: v.optional(v.number()),
+    role: v.string(),
+    text: v.string(),
+    agentName: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { threadId, order, stepOrder, role, text, agentName }) => {
+    await ctx.db.insert("agentMessages", {
+      threadId,
+      order,
+      stepOrder: stepOrder ?? 0,
+      role,
+      status: "success",
+      text,
+      parts: [{ type: "text", text }],
       agentName,
     });
     return null;

@@ -80,6 +80,210 @@ struct SnapshotStoreTests {
     }
 }
 
+// MARK: - Query Retry & Failed Cache Eviction Unit Tests (offline)
+
+@Suite
+@MainActor
+struct QueryRetryUnitTests {
+    private struct KeyArgs: Codable, Hashable, Sendable {
+        var key: String
+    }
+
+    private struct PageArgs: Codable, Hashable, Sendable {
+        var key: String
+        var paginationOpts: PaginationOpts
+
+        struct PaginationOpts: Codable, Hashable, Sendable {
+            var cursor: String?
+            var numItems: Int
+            var id: Int?
+        }
+    }
+
+    private struct PageResponse: Codable, Sendable {
+        var page: [String]
+        var isDone: Bool
+        var continueCursor: String
+    }
+
+    private final class AtomicCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+
+        func next() -> Int {
+            lock.withLock {
+                count += 1
+                return count
+            }
+        }
+
+        var value: Int { lock.withLock { count } }
+    }
+
+    @Test func failedQueryIsEvictedOnReleaseAndNeverReplaysCachedError() async throws {
+        let mock = MockConvexBackend()
+        let healthy = QueryReference<KeyArgs, String>("test:healthy")
+        let flaky = QueryReference<KeyArgs, String>("test:flaky")
+        try mock.setQuery(healthy, KeyArgs(key: "keep"), value: "warm")
+
+        let attempts = AtomicCounter()
+        mock.setQueryHandler(flaky) { _ in
+            if attempts.next() == 1 {
+                throw ConvexFunctionError(message: "transient failure")
+            }
+            return "recovered"
+        }
+
+        let client = ConvexClient(
+            mock: mock,
+            queryCache: QueryCacheConfiguration(expiration: .seconds(60), maxIdleEntries: 10)
+        )
+
+        // Warm up an unrelated healthy query and let it go idle.
+        let warm = client.observe(healthy, KeyArgs(key: "keep"))
+        try await waitUntil { warm.value == "warm" }
+        warm.cancel()
+        #expect(client.queryCache.idleEntryCount == 1)
+
+        // Subscribe to flaky query -> fails on attempt 1 -> drop observer.
+        let firstAttempt = client.observe(flaky, KeyArgs(key: "target"))
+        try await waitUntil { firstAttempt.error != nil }
+        firstAttempt.cancel()
+
+        // Failed entry was evicted immediately; healthy idle entry stays intact.
+        #expect(client.queryCache.idleEntryCount == 1)
+        #expect(attempts.value == 1)
+
+        // Re-subscribing asks the backend again (attempt 2) instead of replaying cached failure.
+        let secondAttempt = client.observe(flaky, KeyArgs(key: "target"))
+        try await waitUntil { secondAttempt.value == "recovered" }
+        #expect(secondAttempt.error == nil)
+        #expect(attempts.value == 2)
+
+        // Unrelated healthy query is still an instant warm cache hit.
+        let warmAgain = client.observe(healthy, KeyArgs(key: "keep"))
+        #expect(!warmAgain.isLoading)
+        #expect(warmAgain.value == "warm")
+    }
+
+    @Test func observedRetryAndClientRetryRecoverActiveQueryWithoutEvictingOtherIdleEntries() async throws {
+        let mock = MockConvexBackend()
+        let healthy = QueryReference<KeyArgs, String>("test:healthy")
+        let flaky = QueryReference<KeyArgs, String>("test:flaky")
+        try mock.setQuery(healthy, KeyArgs(key: "keep"), value: "warm")
+
+        let attempts = AtomicCounter()
+        mock.setQueryHandler(flaky) { _ in
+            let n = attempts.next()
+            if n == 1 {
+                throw ConvexFunctionError(message: "first attempt failed")
+            }
+            return "attempt-\(n)"
+        }
+
+        let client = ConvexClient(
+            mock: mock,
+            queryCache: QueryCacheConfiguration(expiration: .seconds(60), maxIdleEntries: 10)
+        )
+
+        // Warm up healthy idle entry.
+        let warm = client.observe(healthy, KeyArgs(key: "keep"))
+        try await waitUntil { warm.value == "warm" }
+        warm.cancel()
+        #expect(client.queryCache.idleEntryCount == 1)
+
+        // Active observer hits initial failure.
+        let observed = client.observe(flaky, KeyArgs(key: "target"))
+        try await waitUntil { observed.error != nil }
+        #expect(observed.value == nil)
+
+        // 1. ObservedQuery.retry() tears down & re-subscribes ONLY this query.
+        observed.retry()
+        #expect(observed.isLoading)
+        #expect(observed.error == nil)
+        try await waitUntil { observed.value == "attempt-2" }
+        #expect(observed.error == nil)
+        #expect(client.queryCache.idleEntryCount == 1)
+
+        // 2. ConvexClient.retry(_:_:) also refreshes active observers cleanly.
+        try client.retry(flaky, KeyArgs(key: "target"))
+        try await waitUntil { observed.value == "attempt-3" }
+        #expect(client.queryCache.idleEntryCount == 1)
+
+        // Unrelated idle entry stayed warm throughout!
+        let warmAgain = client.observe(healthy, KeyArgs(key: "keep"))
+        #expect(!warmAgain.isLoading)
+        #expect(warmAgain.value == "warm")
+    }
+
+    @Test func clientRetryEvictsOnlyTargetedIdleEntry() async throws {
+        let mock = MockConvexBackend()
+        let ref = QueryReference<KeyArgs, Int>("test:counter")
+        let aCalls = AtomicCounter()
+        let bCalls = AtomicCounter()
+        mock.setQueryHandler(ref) { args in
+            if args.key == "a" { return aCalls.next() }
+            return bCalls.next()
+        }
+
+        let client = ConvexClient(
+            mock: mock,
+            queryCache: QueryCacheConfiguration(expiration: .seconds(60), maxIdleEntries: 10)
+        )
+
+        let qa = client.observe(ref, KeyArgs(key: "a"))
+        let qb = client.observe(ref, KeyArgs(key: "b"))
+        try await waitUntil { qa.value == 1 && qb.value == 1 }
+        qa.cancel()
+        qb.cancel()
+        #expect(client.queryCache.idleEntryCount == 2)
+
+        // Retry only "a": evicts "a", keeps "b" warm.
+        try client.retry(ref, KeyArgs(key: "a"))
+        #expect(client.queryCache.idleEntryCount == 1)
+
+        let qbAgain = client.observe(ref, KeyArgs(key: "b"))
+        #expect(!qbAgain.isLoading)
+        #expect(qbAgain.value == 1)
+        #expect(bCalls.value == 1)
+
+        let qaAgain = client.observe(ref, KeyArgs(key: "a"))
+        try await waitUntil { qaAgain.value == 2 }
+        #expect(aCalls.value == 2)
+    }
+
+    @Test func paginatedQueryRetryRecoversFailedSecondPageWithoutLosingFirstPage() async throws {
+        let mock = MockConvexBackend()
+        let rawPageRef = QueryReference<PageArgs, PageResponse>("test:paged")
+        let pageRef = PaginatedQueryReference<KeyArgs, String>("test:paged")
+
+        let page2Attempts = AtomicCounter()
+        mock.setQueryHandler(rawPageRef) { args in
+            if args.paginationOpts.cursor == nil {
+                return PageResponse(page: ["p0-a", "p0-b"], isDone: false, continueCursor: "c1")
+            }
+            if page2Attempts.next() == 1 {
+                throw ConvexFunctionError(message: "page 2 failed")
+            }
+            return PageResponse(page: ["p1-a", "p1-b"], isDone: true, continueCursor: "")
+        }
+
+        let client = ConvexClient(mock: mock)
+        let paged = client.paginate(pageRef, KeyArgs(key: "feed"), initialNumItems: 2)
+        try await waitUntil { paged.status == .canLoadMore && paged.results == ["p0-a", "p0-b"] }
+
+        #expect(paged.loadMore(2))
+        try await waitUntil { paged.error != nil }
+        #expect(paged.results == ["p0-a", "p0-b"])
+
+        paged.retry()
+        #expect(paged.error == nil)
+        try await waitUntil { paged.status == .exhausted && paged.results == ["p0-a", "p0-b", "p1-a", "p1-b"] }
+        #expect(paged.error == nil)
+        #expect(page2Attempts.value == 2)
+    }
+}
+
 // MARK: - Query Cache, keepPrevious & Cold-Start Persistence (Integration)
 
 @Suite(.enabled(if: Backend.isAvailable))
@@ -271,6 +475,57 @@ struct QueryCacheIntegrationTests {
         )
         let refreshed = verifyOffline.observe(Functions.count, args, persist: true)
         #expect(refreshed.value == 2)
+    }
+
+    @Test func failedQueryIsNotCachedIdleAndRetryWorksAgainstBackend() async throws {
+        let url = try #require(Backend.url)
+        let client = try ConvexClient(
+            deploymentURL: url,
+            queryCache: QueryCacheConfiguration(expiration: .seconds(30), maxIdleEntries: 10)
+        )
+
+        let healthyArgs = ChannelArgs(channel: Backend.channel())
+        let emptyChannel = Backend.channel()
+        let emptyArgs = ChannelArgs(channel: emptyChannel)
+        let failIfEmpty = QueryReference<ChannelArgs, Int>("messages:failIfEmpty")
+
+        // Warm up an unrelated healthy query and release it into the idle cache.
+        let warm = client.observe(Functions.count, healthyArgs)
+        try await waitUntil { warm.value == 0 }
+        warm.cancel()
+        #expect(client.queryCache.idleEntryCount == 1)
+
+        // Subscribe to a query that fails, then release it: it must NOT stay in the idle cache.
+        let failed = client.observe(failIfEmpty, emptyArgs)
+        try await waitUntil { failed.error is ConvexError }
+        failed.cancel()
+        #expect(client.queryCache.idleEntryCount == 1)
+
+        // Mutate backend so failIfEmpty will now succeed, then re-subscribe.
+        try await client.mutation(Functions.send, SendArgs(channel: emptyChannel, body: "now-valid"))
+        let recovered = client.observe(failIfEmpty, emptyArgs)
+        try await waitUntil { recovered.value == 1 }
+        #expect(recovered.error == nil)
+
+        // Active retry re-subscribes cleanly and leaves unrelated healthy idle entry intact.
+        try client.retry(failIfEmpty, emptyArgs)
+        try await waitUntil { recovered.value == 1 && !recovered.isLoading }
+        #expect(client.queryCache.idleEntryCount == 1)
+
+        let warmHit = client.observe(Functions.count, healthyArgs)
+        #expect(!warmHit.isLoading)
+        #expect(warmHit.value == 0)
+
+        // PaginatedQuery.retry() also recovers cleanly from an initial page failure.
+        let pagedChannel = Backend.channel()
+        let failIfEmptyPage = PaginatedQueryReference<ChannelArgs, Message>("messages:failIfEmptyPage")
+        let paged = client.paginate(failIfEmptyPage, ChannelArgs(channel: pagedChannel), initialNumItems: 5)
+        try await waitUntil { paged.error is ConvexError }
+
+        try await client.mutation(Functions.send, SendArgs(channel: pagedChannel, body: "page-item"))
+        paged.retry()
+        try await waitUntil { paged.status == .exhausted && paged.results.map(\.body) == ["page-item"] }
+        #expect(paged.error == nil)
     }
 }
 

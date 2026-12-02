@@ -104,6 +104,11 @@ final class Bridge: FfiQueryListener, FfiConnectionListener, @unchecked Sendable
         }
     }
 
+    func enqueueMainActor(_ batch: [@MainActor @Sendable () -> Void]) {
+        guard !batch.isEmpty else { return }
+        yieldToMainActor(batch)
+    }
+
     private func yieldToMainActor(_ batch: MainActorBatch) {
         mainActorBacklog.add()
         mainActorBatches.yield(batch)

@@ -238,6 +238,134 @@ struct AgentModelAndReducerTests {
         #expect(AgentDeltaStreams.roundStartOrder(27) == 20)
     }
 
+    @Test func streamChunkStateUsesThreadIdKeyMatchingPersistedMessages() {
+        let meta = AgentStreamMessage(streamId: "s1", order: 9, stepOrder: 0, status: .streaming, agentName: "helper")
+
+        var withThread = AgentStreamChunkState(streamMessage: meta, threadId: "thread-abc")
+        withThread.applyUIMessageChunksIncremental([["type": "text-delta", "id": "t1", "delta": "hi"]])
+        let streamingMsg = withThread.buildMessage()
+        #expect(streamingMsg.key == "thread-abc-9-0")
+
+        // Fallback when threadId is omitted.
+        let withoutThread = AgentStreamChunkState(streamMessage: meta)
+        #expect(withoutThread.buildMessage().key == "9-0")
+
+        // Stream metadata threadId is used when init threadId is nil.
+        let metaWithThread = AgentStreamMessage(
+            streamId: "s2",
+            order: 9,
+            stepOrder: 1,
+            status: .streaming,
+            threadId: "thread-xyz"
+        )
+        let fromMeta = AgentStreamChunkState(streamMessage: metaWithThread)
+        #expect(fromMeta.buildMessage().key == "thread-xyz-9-1")
+
+        // Key remains stable across streaming -> persisted and multi-step combine.
+        let persistedStep0 = AgentUIMessage(
+            id: "db-9-0",
+            key: "thread-abc-9-0",
+            order: 9,
+            stepOrder: 0,
+            status: .success,
+            role: .assistant,
+            parts: [.text(.init(text: "hi"))]
+        )
+        let streamingStep1 = AgentUIMessage(
+            id: "stream:s3",
+            key: "thread-abc-9-1",
+            order: 9,
+            stepOrder: 1,
+            status: .streaming,
+            role: .assistant,
+            parts: [.text(.init(text: " more"))]
+        )
+        let combined = combineUIMessages([streamingMsg, persistedStep0, streamingStep1])
+        #expect(combined.count == 1)
+        #expect(combined[0].key == "thread-abc-9-0")
+        #expect(combined[0].text == "hi more")
+    }
+
+    @MainActor
+    @Test func deltaStreamsNeverAdvancesStartOrderPastActiveStream() async throws {
+        struct ThreadArgs: Codable, Hashable, Sendable { var threadId: String }
+        struct StreamQueryArgs: Codable, Hashable, Sendable {
+            var threadId: String
+            var streamArgs: AgentStreamArgs?
+        }
+
+        let mock = MockConvexBackend()
+        let activeBox = ActiveStreamToggle()
+        let observedStartOrders = RecordedInts()
+        let rawRef = QueryReference<StreamQueryArgs, ConvexValue>("agent:listMessages")
+        mock.setQueryHandler(rawRef) { args in
+            if case .list(let startOrder)? = args.streamArgs {
+                observedStartOrders.append(startOrder)
+                let messages: [ConvexValue] =
+                    if activeBox.isActive && startOrder <= 9 {
+                        [[
+                            "streamId": "s9",
+                            "order": 9,
+                            "stepOrder": 0,
+                            "status": "streaming",
+                        ]]
+                    } else {
+                        []
+                    }
+                return [
+                    "page": [],
+                    "isDone": true,
+                    "continueCursor": "",
+                    "streams": ["kind": "list", "messages": .array(messages)],
+                ]
+            }
+            if case .deltas? = args.streamArgs {
+                return [
+                    "page": [],
+                    "isDone": true,
+                    "continueCursor": "",
+                    "streams": ["kind": "deltas", "deltas": []],
+                ]
+            }
+            return ["page": [], "isDone": true, "continueCursor": ""]
+        }
+
+        let client = ConvexClient(mock: mock)
+        let ref = AgentMessageQueryReference<ThreadArgs>("agent:listMessages")
+        let streams = try AgentDeltaStreams(
+            client: client,
+            query: ref,
+            args: ThreadArgs(threadId: "t-clamp"),
+            startOrder: 0,
+            enabled: true
+        )
+        try await waitUntil { streams.isStreaming && streams.messages.first?.key == "t-clamp-9-0" }
+
+        // Requesting startOrder 10 while order 9 is active MUST keep list startOrder at 0.
+        streams.updateStartOrder(10)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(observedStartOrders.values == [0])
+        #expect(streams.isStreaming)
+        #expect(streams.messages.first?.order == 9)
+
+        // Once stream 9 finishes, effective startOrder advances to 10 automatically.
+        activeBox.setActive(false)
+        mock.setQueryHandler(rawRef) { args in
+            if case .list(let startOrder)? = args.streamArgs {
+                observedStartOrders.append(startOrder)
+                return [
+                    "page": [],
+                    "isDone": true,
+                    "continueCursor": "",
+                    "streams": ["kind": "list", "messages": []],
+                ]
+            }
+            return ["page": [], "isDone": true, "continueCursor": ""]
+        }
+        try await waitUntil { !streams.isStreaming && observedStartOrders.values.contains(10) }
+        #expect(observedStartOrders.values.last == 10)
+    }
+
     @MainActor
     @Test func smoothTextRevealsIncrementallyAndSnapsWhenFinished() async throws {
         let smooth = SmoothTextState(text: "", startStreaming: true, charsPerSecond: 600)
@@ -291,11 +419,21 @@ struct AgentIntegrationTests {
         var agentName: String?
     }
 
+    struct InsertMessageArgs: Encodable, Sendable {
+        var threadId: String
+        var order: Int
+        var stepOrder: Int?
+        var role: String
+        var text: String
+        var agentName: String?
+    }
+
     let listMessages = AgentMessageQueryReference<ThreadArgs>("agent:listMessages")
     let sendMessage = MutationReference<SendPromptArgs, Int>("agent:sendMessage")
     let startStream = MutationReference<StartStreamArgs, ConvexNull>("agent:startStream")
     let appendDelta = MutationReference<AppendDeltaArgs, ConvexNull>("agent:appendDelta")
     let finishStream = MutationReference<FinishStreamArgs, ConvexNull>("agent:finishStream")
+    let insertMessage = MutationReference<InsertMessageArgs, ConvexNull>("agent:insertMessage")
 
     @Test func paginatedMessagesStreamDeltasToggleAndOptimisticSendEndToEnd() async throws {
         let client = try Backend.client()
@@ -318,7 +456,12 @@ struct AgentIntegrationTests {
         }
         #expect(order0 == 0)
         try await waitUntil { ui.results.first?.status == .success && ui.results.first?.text == "What is Convex?" }
-        #expect(seen.snapshots.contains { $0.first?.status == .pending && $0.first?.order == 0 })
+        #expect(
+            seen.snapshots.contains {
+                $0.first?.status == .pending && $0.first?.order == 0 && $0.first?.key == "\(threadId)-0-0"
+            }
+        )
+        #expect(ui.results.first?.key == "\(threadId)-0-0")
 
         // 2. Start an assistant stream at order 1 and push incremental deltas.
         let streamId = "stream-\(UUID().uuidString)"
@@ -343,6 +486,7 @@ struct AgentIntegrationTests {
         }
         #expect(ui.results[1].status == .streaming)
         #expect(ui.results[1].agentName == "tutor")
+        #expect(ui.results[1].key == "\(threadId)-1-0")
 
         // Push a second delta advancing the cursor incrementally.
         try await client.mutation(
@@ -367,7 +511,7 @@ struct AgentIntegrationTests {
         ui.stream = true
         try await waitUntil { ui.isStreaming && ui.results.count == 2 && ui.results[1].text == "Convex is realtime!" }
 
-        // 4. Finalize the stream: persisted assistant message replaces stream cleanly and clears isStreaming.
+        // 4. Finalize the stream: persisted assistant message replaces stream cleanly and preserves `key`.
         try await client.mutation(
             finishStream,
             FinishStreamArgs(
@@ -384,17 +528,229 @@ struct AgentIntegrationTests {
             !ui.isStreaming && ui.results.count == 2 && ui.results[1].status == .success
         }
         #expect(ui.results[1].text == "Convex is realtime!")
+        #expect(ui.results[1].key == "\(threadId)-1-0")
 
-        // 5. Second optimistic send computes maxOrder + 1 == 2.
+        // 5. Second optimistic send computes maxOrder + 1 == 2 with matching thread-scoped key.
         let order2 = try await client.mutation(
             sendMessage,
             SendPromptArgs(threadId: threadId, prompt: "Follow-up")
         ) { store in
             let pending = try store.optimisticallySendMessage(to: listRef, threadId: threadId, prompt: "Follow-up")
             #expect(pending.order == 2)
+            #expect(pending.key == "\(threadId)-2-0")
         }
         #expect(order2 == 2)
         try await waitUntil { ui.results.count == 3 && ui.results[2].order == 2 && ui.results[2].status == .success }
+        #expect(ui.results[2].key == "\(threadId)-2-0")
+    }
+
+    @Test func streamingReplySurvivesConcurrentTurnAcrossTenOrderBoundaryAndReconnect() async throws {
+        let client = try Backend.client()
+        let threadId = "thread-\(UUID().uuidString)"
+
+        // Seed orders 0...8 so the next assistant stream sits at order 9 (just below 10).
+        for order in 0...8 {
+            try await client.mutation(
+                insertMessage,
+                InsertMessageArgs(
+                    threadId: threadId,
+                    order: order,
+                    stepOrder: 0,
+                    role: order % 2 == 0 ? "user" : "assistant",
+                    text: "msg-\(order)"
+                )
+            )
+        }
+
+        let ui = client.agentMessages(listMessages, ThreadArgs(threadId: threadId), initialNumItems: 20, stream: true)
+        try await waitUntil { ui.status == .exhausted && ui.results.count == 9 }
+
+        // Start streaming reply at order 9.
+        let streamId = "stream-order9-\(UUID().uuidString)"
+        try await client.mutation(
+            startStream,
+            StartStreamArgs(threadId: threadId, streamId: streamId, order: 9, stepOrder: 0, agentName: "tutor")
+        )
+        try await client.mutation(
+            appendDelta,
+            AppendDeltaArgs(
+                streamId: streamId,
+                start: 0,
+                end: 2,
+                parts: [
+                    ["type": "text-start", "id": "t1"],
+                    ["type": "text-delta", "id": "t1", "delta": "Reply 9"],
+                ]
+            )
+        )
+        try await waitUntil {
+            ui.isStreaming && ui.results.contains { $0.order == 9 && $0.text == "Reply 9" }
+        }
+        let streaming9 = try #require(ui.results.first { $0.order == 9 })
+        #expect(streaming9.key == "\(threadId)-9-0")
+        #expect(streaming9.status == .streaming)
+
+        // Persist a concurrent newer turn at order 10 (crossing the multiple-of-10 boundary).
+        try await client.mutation(
+            insertMessage,
+            InsertMessageArgs(
+                threadId: threadId,
+                order: 10,
+                stepOrder: 0,
+                role: "user",
+                text: "New turn at order 10"
+            )
+        )
+        try await waitUntil {
+            ui.results.contains { $0.order == 10 && $0.text == "New turn at order 10" }
+        }
+
+        // Order-9 stream MUST remain visible and active!
+        #expect(ui.isStreaming)
+        let stillStreaming9 = try #require(ui.results.first { $0.order == 9 })
+        #expect(stillStreaming9.status == .streaming)
+        #expect(stillStreaming9.text == "Reply 9")
+        #expect(stillStreaming9.key == "\(threadId)-9-0")
+
+        // Additional deltas on order-9 continue arriving while order-10 is persisted.
+        try await client.mutation(
+            appendDelta,
+            AppendDeltaArgs(
+                streamId: streamId,
+                start: 2,
+                end: 3,
+                parts: [["type": "text-delta", "id": "t1", "delta": " keeps going"]]
+            )
+        )
+        try await waitUntil {
+            ui.results.first { $0.order == 9 }?.text == "Reply 9 keeps going"
+        }
+
+        // Reconnect while in this cross-boundary state: order-9 stream stays visible and keeps receiving deltas.
+        client.reconnectIfNeeded(reason: "TestCrossBoundaryReconnect")
+        try await waitUntil { client.connectionState == .connected }
+        try await client.mutation(
+            appendDelta,
+            AppendDeltaArgs(
+                streamId: streamId,
+                start: 3,
+                end: 5,
+                parts: [
+                    ["type": "text-delta", "id": "t1", "delta": " after reconnect!"],
+                    ["type": "text-end", "id": "t1"],
+                ]
+            )
+        )
+        try await waitUntil {
+            ui.results.first { $0.order == 9 }?.text == "Reply 9 keeps going after reconnect!"
+        }
+        #expect(ui.isStreaming)
+
+        // Finalize order-9 stream: transitions cleanly to persisted message with the exact same `key`.
+        try await client.mutation(
+            finishStream,
+            FinishStreamArgs(
+                threadId: threadId,
+                streamId: streamId,
+                order: 9,
+                stepOrder: 0,
+                text: "Reply 9 keeps going after reconnect!",
+                parts: [["type": "text", "text": "Reply 9 keeps going after reconnect!"]],
+                agentName: "tutor"
+            )
+        )
+        try await waitUntil {
+            !ui.isStreaming && ui.results.first { $0.order == 9 }?.status == .success
+        }
+        let persisted9 = try #require(ui.results.first { $0.order == 9 })
+        #expect(persisted9.key == "\(threadId)-9-0")
+        #expect(persisted9.text == "Reply 9 keeps going after reconnect!")
+        #expect(ui.results.contains { $0.order == 10 && $0.key == "\(threadId)-10-0" })
+    }
+
+    @Test func loadingOlderPageWhileStreamingKeepsActiveStreamIntact() async throws {
+        let client = try Backend.client()
+        let threadId = "thread-\(UUID().uuidString)"
+
+        // Seed 15 messages (orders 0...14) so initialNumItems: 5 loads orders 10...14 (minOrder == 10).
+        for order in 0...14 {
+            try await client.mutation(
+                insertMessage,
+                InsertMessageArgs(
+                    threadId: threadId,
+                    order: order,
+                    stepOrder: 0,
+                    role: order % 2 == 0 ? "user" : "assistant",
+                    text: "history-\(order)"
+                )
+            )
+        }
+
+        let ui = client.agentMessages(listMessages, ThreadArgs(threadId: threadId), initialNumItems: 5, stream: true)
+        try await waitUntil { ui.status == .canLoadMore && ui.results.count == 5 }
+        #expect(ui.results.first?.order == 10)
+
+        // Start a live stream at order 15.
+        let streamId = "stream-order15-\(UUID().uuidString)"
+        try await client.mutation(
+            startStream,
+            StartStreamArgs(threadId: threadId, streamId: streamId, order: 15, stepOrder: 0, agentName: "tutor")
+        )
+        try await client.mutation(
+            appendDelta,
+            AppendDeltaArgs(
+                streamId: streamId,
+                start: 0,
+                end: 2,
+                parts: [
+                    ["type": "text-start", "id": "t1"],
+                    ["type": "text-delta", "id": "t1", "delta": "Live "],
+                ]
+            )
+        )
+        try await waitUntil {
+            ui.isStreaming && ui.results.last?.order == 15 && ui.results.last?.text == "Live "
+        }
+
+        // Load older pages while the order-15 stream is active (lowers startOrder from 10 -> 0).
+        #expect(ui.loadMore(20))
+        try await waitUntil {
+            ui.status == .exhausted && ui.results.contains { $0.order == 0 }
+        }
+        #expect(ui.isStreaming)
+        #expect(ui.results.last?.order == 15)
+        #expect(ui.results.last?.text == "Live ")
+        #expect(ui.results.last?.key == "\(threadId)-15-0")
+
+        // Subsequent delta on the active stream arrives seamlessly after loading older pages.
+        try await client.mutation(
+            appendDelta,
+            AppendDeltaArgs(
+                streamId: streamId,
+                start: 2,
+                end: 4,
+                parts: [
+                    ["type": "text-delta", "id": "t1", "delta": "after loadMore!"],
+                    ["type": "text-end", "id": "t1"],
+                ]
+            )
+        )
+        try await waitUntil { ui.results.last?.text == "Live after loadMore!" }
+
+        try await client.mutation(
+            finishStream,
+            FinishStreamArgs(
+                threadId: threadId,
+                streamId: streamId,
+                order: 15,
+                stepOrder: 0,
+                text: "Live after loadMore!",
+                parts: [["type": "text", "text": "Live after loadMore!"]],
+                agentName: "tutor"
+            )
+        )
+        try await waitUntil { !ui.isStreaming && ui.results.count == 16 && ui.results.last?.status == .success }
+        #expect(ui.results.last?.key == "\(threadId)-15-0")
     }
 }
 
@@ -422,6 +778,20 @@ private final class AgentResultsCapture {
         }
         snapshots.append(value)
     }
+}
+
+private final class ActiveStreamToggle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var active = true
+    var isActive: Bool { lock.withLock { active } }
+    func setActive(_ value: Bool) { lock.withLock { active = value } }
+}
+
+private final class RecordedInts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [Int] = []
+    var values: [Int] { lock.withLock { items } }
+    func append(_ value: Int) { lock.withLock { items.append(value) } }
 }
 
 #if canImport(SwiftUI) && canImport(AppKit)

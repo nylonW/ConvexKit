@@ -119,6 +119,35 @@ public final class PaginatedQuery<Item: Decodable & Sendable> {
         return true
     }
 
+    /// Retries failed page subscriptions (or restarts from the first page when
+    /// the first page failed), clearing ``error`` without affecting other
+    /// cached queries on the client.
+    public func retry() {
+        guard client != nil else { return }
+        let failedIndices = pages.indices.filter { index in
+            if case .failure = subscriptions[pages[index]]?.state { true } else { false }
+        }
+        guard !failedIndices.isEmpty else {
+            if error != nil {
+                restart()
+            }
+            return
+        }
+        if failedIndices.contains(0) {
+            restart()
+            return
+        }
+        error = nil
+        for index in failedIndices {
+            let oldKey = pages[index]
+            guard let oldSub = subscriptions[oldKey] else { continue }
+            let newKey = subscribe(cursor: oldSub.cursor, endCursor: oldSub.endCursor, numItems: oldSub.numItems)
+            pages[index] = newKey
+            subscriptions[oldKey] = nil
+        }
+        refresh()
+    }
+
     private func subscribe(cursor: String?, endCursor: String?, numItems: Int) -> Int {
         guard let client else { return -1 }
         let key = nextPage

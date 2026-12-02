@@ -32,7 +32,7 @@ extension OptimisticLocalStore {
         let messageParts = parts ?? [.text(.init(text: prompt))]
         let pending = AgentUIMessage(
             id: id,
-            key: "\(nextOrder)-0",
+            key: "\(threadId)-\(nextOrder)-0",
             order: nextOrder,
             stepOrder: 0,
             status: .pending,

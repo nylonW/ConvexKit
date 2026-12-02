@@ -175,3 +175,36 @@ export const pageWithStreams = query({
     };
   },
 });
+
+export const failIfEmpty = query({
+  args: { channel: v.string() },
+  returns: v.number(),
+  handler: async (ctx, { channel }) => {
+    const messages = await ctx.db
+      .query("messages")
+      .withIndex("by_channel", (q) => q.eq("channel", channel))
+      .collect();
+    if (messages.length === 0) {
+      throw new ConvexError({ code: "empty", channel });
+    }
+    return messages.length;
+  },
+});
+
+export const failIfEmptyPage = query({
+  args: { channel: v.string(), paginationOpts: paginationOptsValidator },
+  handler: async (ctx, { channel, paginationOpts }) => {
+    const existing = await ctx.db
+      .query("messages")
+      .withIndex("by_channel", (q) => q.eq("channel", channel))
+      .first();
+    if (!existing) {
+      throw new ConvexError({ code: "empty", channel });
+    }
+    return await ctx.db
+      .query("messages")
+      .withIndex("by_channel", (q) => q.eq("channel", channel))
+      .order("desc")
+      .paginate(paginationOpts);
+  },
+});

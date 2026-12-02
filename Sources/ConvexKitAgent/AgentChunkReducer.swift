@@ -5,6 +5,7 @@ import Foundation
 /// chunks into an ``AgentUIMessage``.
 public struct AgentStreamChunkState: Sendable {
     public private(set) var streamMessage: AgentStreamMessage
+    public let threadId: String?
     public private(set) var parts: [AgentMessagePart] = []
     public private(set) var status: AgentMessageStatus
     public private(set) var cursor: Int = 0
@@ -15,8 +16,9 @@ public struct AgentStreamChunkState: Sendable {
     private var activeToolIndices: [String: Int] = [:]
     private var toolInputBuffers: [String: String] = [:]
 
-    public init(streamMessage: AgentStreamMessage, createdAt: Date = Date()) {
+    public init(streamMessage: AgentStreamMessage, threadId: String? = nil, createdAt: Date = Date()) {
         self.streamMessage = streamMessage
+        self.threadId = threadId ?? streamMessage.threadId
         self.status = streamMessage.status
         self.createdAt = createdAt
     }
@@ -70,9 +72,16 @@ public struct AgentStreamChunkState: Sendable {
 
     /// Materializes the current accumulated stream state as an ``AgentUIMessage``.
     public func buildMessage() -> AgentUIMessage {
-        AgentUIMessage(
+        let resolvedThreadId = threadId ?? streamMessage.threadId
+        let key =
+            if let resolvedThreadId {
+                "\(resolvedThreadId)-\(streamMessage.order)-\(streamMessage.stepOrder)"
+            } else {
+                "\(streamMessage.order)-\(streamMessage.stepOrder)"
+            }
+        return AgentUIMessage(
             id: "stream:\(streamMessage.streamId)",
-            key: "\(streamMessage.order)-\(streamMessage.stepOrder)",
+            key: key,
             order: streamMessage.order,
             stepOrder: streamMessage.stepOrder,
             status: status,

@@ -370,6 +370,9 @@ public enum AgentMessagePart: Codable, Hashable, Sendable {
 /// A UI message in an agent conversation, matching `@convex-dev/agent`'s `UIMessage`.
 public struct AgentUIMessage: Codable, Hashable, Sendable, Identifiable {
     public var id: String
+    /// Stable UI identity key (`"\(threadId)-\(order)-\(stepOrder)"` when
+    /// `threadId` is known). Matches `@convex-dev/agent` and stays unchanged
+    /// as a message transitions from optimistic or streaming to persisted.
     public var key: String
     public var order: Int
     public var stepOrder: Int
@@ -465,6 +468,7 @@ public struct AgentStreamMessage: Codable, Hashable, Sendable {
     public var status: AgentMessageStatus
     public var agentName: String?
     public var format: String?
+    public var threadId: String?
 
     public init(
         streamId: String,
@@ -472,7 +476,8 @@ public struct AgentStreamMessage: Codable, Hashable, Sendable {
         stepOrder: Int = 0,
         status: AgentMessageStatus = .streaming,
         agentName: String? = nil,
-        format: String? = "UIMessageChunk"
+        format: String? = "UIMessageChunk",
+        threadId: String? = nil
     ) {
         self.streamId = streamId
         self.order = order
@@ -480,6 +485,7 @@ public struct AgentStreamMessage: Codable, Hashable, Sendable {
         self.status = status
         self.agentName = agentName
         self.format = format
+        self.threadId = threadId
     }
 }
 

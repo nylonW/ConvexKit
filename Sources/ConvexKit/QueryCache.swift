@@ -68,15 +68,19 @@ final class SubscriptionLease: Sendable {
 final class QueryCache: @unchecked Sendable {
     private final class Entry {
         let key: QueryKey
-        let subscriptionId: UInt64
+        let ffiArgs: [String: FfiValue]
+        var subscriptionId: UInt64
+        var generation: UInt64
         var lastState: FfiQueryState = .loading
         var observers: [UInt64: Bridge.Handler] = [:]
         var idleTimer: Task<Void, Never>?
         var idleOrder: UInt64?
 
-        init(key: QueryKey, subscriptionId: UInt64) {
+        init(key: QueryKey, ffiArgs: [String: FfiValue], subscriptionId: UInt64, generation: UInt64) {
             self.key = key
+            self.ffiArgs = ffiArgs
             self.subscriptionId = subscriptionId
+            self.generation = generation
         }
     }
 
@@ -88,6 +92,7 @@ final class QueryCache: @unchecked Sendable {
     private var entries: [QueryKey: Entry] = [:]
     private var nextObserverID: UInt64 = 1
     private var nextIdleOrder: UInt64 = 1
+    private var nextEntryGeneration: UInt64 = 1
 
     init(core: any ClientTransport, bridge: Bridge, configuration: QueryCacheConfiguration) {
         self.core = core
@@ -133,10 +138,12 @@ final class QueryCache: @unchecked Sendable {
                 return (observerID, existing.lastState, nil)
             }
 
+            let generation = nextEntryGeneration
+            nextEntryGeneration += 1
             let subscriptionID = bridge.addHandler(.fanOut { [weak self] state in
-                self?.deliver(state, for: key) ?? []
+                self?.deliver(state, for: key, generation: generation) ?? []
             })
-            let entry = Entry(key: key, subscriptionId: subscriptionID)
+            let entry = Entry(key: key, ffiArgs: ffiArgs, subscriptionId: subscriptionID, generation: generation)
             entry.observers[observerID] = handler
             entries[key] = entry
             return (observerID, .loading, subscriptionID)
@@ -150,6 +157,80 @@ final class QueryCache: @unchecked Sendable {
             self?.release(observerID: observerID, for: key)
         }
         return (lease, initialState)
+    }
+
+    /// Retries a single cached query `(name, args)` without affecting other
+    /// entries in the cache.
+    ///
+    /// - If the entry is idle, it is evicted immediately so the next
+    ///   subscription starts fresh.
+    /// - If the entry has active observers, its underlying core subscription is
+    ///   torn down and re-created, transitioning active observers through
+    ///   `.loading` until the fresh result arrives.
+    func retry(name: String, args: [String: ConvexValue]) {
+        let key = QueryKey(name: name, args: args)
+
+        enum Action {
+            case none
+            case evict(oldSubscriptionID: UInt64)
+            case resubscribe(
+                oldSubscriptionID: UInt64,
+                newSubscriptionID: UInt64,
+                ffiArgs: [String: FfiValue],
+                observers: [Bridge.Handler]
+            )
+        }
+
+        let action: Action = lock.withLock {
+            guard let entry = entries[key] else { return .none }
+            let oldSubscriptionID = entry.subscriptionId
+
+            if entry.observers.isEmpty {
+                entry.idleTimer?.cancel()
+                entry.idleTimer = nil
+                entries.removeValue(forKey: key)
+                return .evict(oldSubscriptionID: oldSubscriptionID)
+            }
+
+            let newGeneration = nextEntryGeneration
+            nextEntryGeneration += 1
+            let newSubscriptionID = bridge.addHandler(.fanOut { [weak self] state in
+                self?.deliver(state, for: key, generation: newGeneration) ?? []
+            })
+            entry.generation = newGeneration
+            entry.subscriptionId = newSubscriptionID
+            entry.lastState = .loading
+            return .resubscribe(
+                oldSubscriptionID: oldSubscriptionID,
+                newSubscriptionID: newSubscriptionID,
+                ffiArgs: entry.ffiArgs,
+                observers: Array(entry.observers.values)
+            )
+        }
+
+        switch action {
+        case .none:
+            return
+        case .evict(let oldSubscriptionID):
+            bridge.removeHandler(oldSubscriptionID)
+            core.unsubscribe(subscriptionId: oldSubscriptionID)
+        case .resubscribe(let oldSubscriptionID, let newSubscriptionID, let ffiArgs, let observers):
+            bridge.removeHandler(oldSubscriptionID)
+            core.unsubscribe(subscriptionId: oldSubscriptionID)
+            var mainActorActions: [@MainActor @Sendable () -> Void] = []
+            for handler in observers {
+                switch handler {
+                case .direct(let handle):
+                    handle(.loading)
+                case .mainActor(let prepare):
+                    mainActorActions.append(prepare(.loading))
+                case .fanOut(let fanOut):
+                    mainActorActions.append(contentsOf: fanOut(.loading))
+                }
+            }
+            bridge.enqueueMainActor(mainActorActions)
+            core.subscribe(subscriptionId: newSubscriptionID, name: name, args: ffiArgs)
+        }
     }
 
     /// Evicts all currently idle cached subscriptions immediately. Active
@@ -183,11 +264,28 @@ final class QueryCache: @unchecked Sendable {
         lock.withLock { entries.count }
     }
 
-    private func deliver(_ state: FfiQueryState, for key: QueryKey) -> [@MainActor @Sendable () -> Void] {
-        let handlers: [Bridge.Handler] = lock.withLock {
-            guard let entry = entries[key] else { return [] }
+    private func deliver(
+        _ state: FfiQueryState,
+        for key: QueryKey,
+        generation: UInt64
+    ) -> [@MainActor @Sendable () -> Void] {
+        let (handlers, evictedSubscriptionID): ([Bridge.Handler], UInt64?) = lock.withLock {
+            guard let entry = entries[key], entry.generation == generation else { return ([], nil) }
             entry.lastState = state
-            return Array(entry.observers.values)
+            // Never keep a failed query warm in the idle cache; evict it so
+            // the next subscriber asks the server again.
+            if entry.observers.isEmpty, state.isFailed {
+                entry.idleTimer?.cancel()
+                entry.idleTimer = nil
+                entries.removeValue(forKey: key)
+                return ([], entry.subscriptionId)
+            }
+            return (Array(entry.observers.values), nil)
+        }
+        if let evictedSubscriptionID {
+            bridge.removeHandler(evictedSubscriptionID)
+            core.unsubscribe(subscriptionId: evictedSubscriptionID)
+            return []
         }
         var mainActorActions: [@MainActor @Sendable () -> Void] = []
         for handler in handlers {
@@ -209,7 +307,9 @@ final class QueryCache: @unchecked Sendable {
             entry.observers.removeValue(forKey: observerID)
             guard entry.observers.isEmpty else { return [] }
 
-            if !configuration.isEnabled {
+            // Evict immediately when caching is disabled or the last state is
+            // a failure so re-subscribing never replays a stale cached error.
+            if !configuration.isEnabled || entry.lastState.isFailed {
                 entries.removeValue(forKey: key)
                 return [entry]
             }
@@ -260,5 +360,11 @@ final class QueryCache: @unchecked Sendable {
             removed.append(entry)
         }
         return removed
+    }
+}
+
+private extension FfiQueryState {
+    var isFailed: Bool {
+        if case .failed = self { true } else { false }
     }
 }
