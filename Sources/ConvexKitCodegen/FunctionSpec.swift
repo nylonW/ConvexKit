@@ -8,9 +8,14 @@ public struct FunctionSpec: Decodable, Sendable {
 
     public struct Function: Decodable, Sendable {
         /// Where the function is defined, like `"messages.js:list"`.
-        public var identifier: String
+        /// Missing for HTTP actions, which have ``method`` and ``path`` instead.
+        public var identifier: String?
         /// `"Query"`, `"Mutation"`, `"Action"` or `"HttpAction"`.
         public var functionType: String
+        /// HTTP method for `"HttpAction"` entries (e.g. `"POST"`).
+        public var method: String?
+        /// Route path for `"HttpAction"` entries (e.g. `"/webhook"`).
+        public var path: String?
         public var visibility: Visibility?
         /// Missing for HTTP actions.
         public var args: Validator?

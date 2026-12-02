@@ -64,10 +64,14 @@ import Testing
             #"""
             {"identifier": "jobs.js:cleanup", "functionType": "Mutation", "visibility": {"kind": "internal"},
              "args": {"type": "object", "value": {}}, "returns": null},
-            {"identifier": "http.js:webhook", "functionType": "HttpAction", "method": "POST", "path": "/hook"}
+            {"functionType": "HttpAction", "method": "POST", "path": "/hook"},
+            {"functionType": "HttpAction", "method": "GET", "path": "/health"},
+            {"identifier": "http.js:legacyWebhook", "functionType": "HttpAction", "method": "POST", "path": "/legacy"}
             """#)
         #expect(!code.contains("cleanup"))
-        #expect(!code.contains("webhook"))
+        #expect(!code.contains("hook"))
+        #expect(!code.contains("health"))
+        #expect(!code.contains("legacyWebhook"))
     }
 
     @Test func namesThatArentSwiftIdentifiersAreAdapted() throws {

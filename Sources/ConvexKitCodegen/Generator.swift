@@ -199,12 +199,14 @@ private struct Builder {
         _ = root.members.unique("Doc")
 
         let kinds = ["Query": "QueryReference", "Mutation": "MutationReference", "Action": "ActionReference"]
-        for function in spec.functions.sorted(by: { $0.identifier < $1.identifier }) {
-            guard let kind = kinds[function.functionType], function.visibility?.kind ?? "public" == "public"
+        for function in spec.functions.sorted(by: { ($0.identifier ?? "") < ($1.identifier ?? "") }) {
+            guard let kind = kinds[function.functionType],
+                function.visibility?.kind ?? "public" == "public",
+                let identifier = function.identifier,
+                let colon = identifier.lastIndex(of: ":")
             else { continue }
-            guard let colon = function.identifier.lastIndex(of: ":") else { continue }
-            var path = String(function.identifier[..<colon])
-            let export = String(function.identifier[function.identifier.index(after: colon)...])
+            var path = String(identifier[..<colon])
+            let export = String(identifier[identifier.index(after: colon)...])
             if path.hasSuffix(".js") { path.removeLast(3) }
             let functionName = "\(path):\(export)"
 
