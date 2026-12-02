@@ -40,7 +40,11 @@ public final class DiskSnapshotStore: ConvexSnapshotStore, @unchecked Sendable {
     private let writeDebounce: Duration
 
     private let lock = NSLock()
+    /// Serializes all disk I/O in `flush()` so concurrent flushes never write
+    /// files or `index.json` out of order. Lock order is strictly `ioLock` -> `lock`.
+    private let ioLock = NSLock()
     private var metadata: Metadata
+    private var metadataDirty = false
     private var accessCounter: UInt64 = 0
     /// Latest in-memory bytes for keys whose writes are still pending or recently read.
     private var memoryCache: [String: Data] = [:]
@@ -118,6 +122,7 @@ public final class DiskSnapshotStore: ConvexSnapshotStore, @unchecked Sendable {
                 byteCount: data.count,
                 lastAccess: accessCounter
             )
+            metadataDirty = true
             evictLocked()
             scheduleFlushLocked()
         }
@@ -129,6 +134,7 @@ public final class DiskSnapshotStore: ConvexSnapshotStore, @unchecked Sendable {
             pendingWrites.removeValue(forKey: key)
             if let entry = metadata.entries.removeValue(forKey: key) {
                 pendingRemovals.insert(entry.fileName)
+                metadataDirty = true
             }
             scheduleFlushLocked()
         }
@@ -144,11 +150,13 @@ public final class DiskSnapshotStore: ConvexSnapshotStore, @unchecked Sendable {
                     pendingWrites.removeValue(forKey: key)
                     if let entry = metadata.entries.removeValue(forKey: key) {
                         pendingRemovals.insert(entry.fileName)
+                        metadataDirty = true
                     }
                 }
             } else {
                 for entry in metadata.entries.values {
                     pendingRemovals.insert(entry.fileName)
+                    metadataDirty = true
                 }
                 metadata.entries.removeAll()
                 memoryCache.removeAll()
@@ -160,8 +168,10 @@ public final class DiskSnapshotStore: ConvexSnapshotStore, @unchecked Sendable {
 
     /// Immediately writes all pending changes to disk.
     public func flush() {
-        let (writes, removals, snapshotMetadata): ([String: (fileName: String, data: Data)], Set<String>, Metadata) =
-            lock.withLock {
+        ioLock.withLock {
+            let (writes, removals, snapshotMetadata, shouldWriteMetadata): (
+                [String: (fileName: String, data: Data)], Set<String>, Metadata, Bool
+            ) = lock.withLock {
                 flushTask?.cancel()
                 flushTask = nil
                 var resolvedWrites: [String: (String, Data)] = [:]
@@ -171,24 +181,29 @@ public final class DiskSnapshotStore: ConvexSnapshotStore, @unchecked Sendable {
                     }
                 }
                 let removals = pendingRemovals
+                let dirty = metadataDirty || !resolvedWrites.isEmpty || !removals.isEmpty
                 pendingWrites.removeAll()
                 pendingRemovals.removeAll()
-                return (resolvedWrites, removals, metadata)
+                metadataDirty = false
+                return (resolvedWrites, removals, metadata, dirty)
             }
 
-        let fm = FileManager.default
-        try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            guard shouldWriteMetadata else { return }
 
-        for fileName in removals {
-            let url = directory.appendingPathComponent(fileName, isDirectory: false)
-            try? fm.removeItem(at: url)
-        }
-        for (_, item) in writes {
-            let url = directory.appendingPathComponent(item.fileName, isDirectory: false)
-            try? item.data.write(to: url, options: .atomic)
-        }
-        if let encoded = try? JSONEncoder().encode(snapshotMetadata) {
-            try? encoded.write(to: metadataURL, options: .atomic)
+            let fm = FileManager.default
+            try? fm.createDirectory(at: directory, withIntermediateDirectories: true)
+
+            for fileName in removals {
+                let url = directory.appendingPathComponent(fileName, isDirectory: false)
+                try? fm.removeItem(at: url)
+            }
+            for (_, item) in writes {
+                let url = directory.appendingPathComponent(item.fileName, isDirectory: false)
+                try? item.data.write(to: url, options: .atomic)
+            }
+            if let encoded = try? JSONEncoder().encode(snapshotMetadata) {
+                try? encoded.write(to: metadataURL, options: .atomic)
+            }
         }
     }
 
@@ -197,6 +212,7 @@ public final class DiskSnapshotStore: ConvexSnapshotStore, @unchecked Sendable {
         accessCounter += 1
         entry.lastAccess = accessCounter
         metadata.entries[key] = entry
+        metadataDirty = true
     }
 
     private func evictLocked() {
