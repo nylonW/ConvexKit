@@ -295,6 +295,32 @@ struct AgentModelAndReducerTests {
         #expect(state.buildMessage().status == .failed)
     }
 
+    /// The AI SDK has tool states past the first four (approvals, denied),
+    /// and may add more. One part with a state this version doesn't know
+    /// must not fail the whole page.
+    @Test func toolPartsWithAnyStateDecode() throws {
+        let states = [
+            "input-streaming", "input-available", "approval-requested", "approval-responded",
+            "output-available", "output-error", "output-denied", "something-new",
+        ]
+        let page: ConvexValue = .array(
+            states.enumerated().map { index, state in
+                ["type": "tool-search", "toolCallId": .string("c\(index)"), "state": .string(state)]
+            })
+        let parts = try page.decode([AgentMessagePart].self)
+        let decoded = parts.compactMap { part -> AgentMessagePart.ToolState? in
+            if case .tool(let tool) = part { tool.state } else { nil }
+        }
+        #expect(
+            decoded == [
+                .inputStreaming, .inputAvailable, .approvalRequested, .approvalResponded,
+                .outputAvailable, .outputError, .outputDenied, .other("something-new"),
+            ])
+        #expect(decoded.map(\.rawValue) == states)
+        // And it's written back as it came.
+        #expect(try ConvexValue(encoding: parts) == page)
+    }
+
     @Test func startOrderRoundsDownToMultiplesOfTen() {
         #expect(AgentDeltaStreams.roundStartOrder(-5) == 0)
         #expect(AgentDeltaStreams.roundStartOrder(0) == 0)

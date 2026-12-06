@@ -235,11 +235,53 @@ public enum AgentMessagePart: Codable, Hashable, Sendable {
         }
     }
 
-    public enum ToolState: String, Codable, Hashable, Sendable {
-        case inputStreaming = "input-streaming"
-        case inputAvailable = "input-available"
-        case outputAvailable = "output-available"
-        case outputError = "output-error"
+    /// The state of a tool call, as the AI SDK's `ToolUIPart` has it. A
+    /// state this version doesn't know decodes as ``other(_:)``, so a newer
+    /// server's messages still load.
+    public enum ToolState: RawRepresentable, Codable, Hashable, Sendable {
+        case inputStreaming
+        case inputAvailable
+        case approvalRequested
+        case approvalResponded
+        case outputAvailable
+        case outputError
+        case outputDenied
+        case other(String)
+
+        public var rawValue: String {
+            switch self {
+            case .inputStreaming: "input-streaming"
+            case .inputAvailable: "input-available"
+            case .approvalRequested: "approval-requested"
+            case .approvalResponded: "approval-responded"
+            case .outputAvailable: "output-available"
+            case .outputError: "output-error"
+            case .outputDenied: "output-denied"
+            case .other(let raw): raw
+            }
+        }
+
+        public init(rawValue: String) {
+            switch rawValue {
+            case "input-streaming": self = .inputStreaming
+            case "input-available": self = .inputAvailable
+            case "approval-requested": self = .approvalRequested
+            case "approval-responded": self = .approvalResponded
+            case "output-available": self = .outputAvailable
+            case "output-error": self = .outputError
+            case "output-denied": self = .outputDenied
+            default: self = .other(rawValue)
+            }
+        }
+
+        public init(from decoder: any Decoder) throws {
+            self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var container = encoder.singleValueContainer()
+            try container.encode(rawValue)
+        }
     }
 
     public struct ToolPart: Codable, Hashable, Sendable {
