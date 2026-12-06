@@ -263,6 +263,38 @@ struct AgentModelAndReducerTests {
         #expect(combined.map(\.text) == ["Let me check. It's harmless."])
     }
 
+    /// A stream's status is `streaming`, `finished` or `aborted`
+    /// (`vStreamMessage`), which `statusFromStreamStatus` maps to a
+    /// message status.
+    @Test func streamsDecodeEveryStreamStatus() throws {
+        let payload: ConvexValue = [
+            "kind": "list",
+            "messages": [
+                ["streamId": "a", "order": 1, "stepOrder": 0, "status": "streaming"],
+                ["streamId": "b", "order": 2, "stepOrder": 0, "status": "finished"],
+                ["streamId": "c", "order": 3, "stepOrder": 0, "status": "aborted"],
+                ["streamId": "d", "order": 4, "stepOrder": 0, "status": "paused"],
+            ],
+        ]
+        guard case .list(let streams) = try payload.decode(AgentStreamsPayload.self) else {
+            Issue.record("Expected a list of streams")
+            return
+        }
+        #expect(streams.map(\.status) == [.streaming, .finished, .aborted, .other("paused")])
+        #expect(streams.map(\.status.messageStatus) == [.streaming, .success, .failed, .pending])
+        #expect(try ConvexValue(encoding: streams[1]).decode(AgentStreamMessage.self) == streams[1])
+
+        // A stream message takes its status from the stream's.
+        #expect(AgentStreamChunkState(streamMessage: streams[1]).buildMessage().status == .success)
+        #expect(AgentStreamChunkState(streamMessage: streams[2]).buildMessage().status == .failed)
+        var state = AgentStreamChunkState(streamMessage: streams[0])
+        #expect(state.status == .streaming)
+        var aborted = streams[0]
+        aborted.status = .aborted
+        state.updateMetadata(aborted)
+        #expect(state.buildMessage().status == .failed)
+    }
+
     @Test func startOrderRoundsDownToMultiplesOfTen() {
         #expect(AgentDeltaStreams.roundStartOrder(-5) == 0)
         #expect(AgentDeltaStreams.roundStartOrder(0) == 0)

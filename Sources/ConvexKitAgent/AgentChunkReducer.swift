@@ -19,15 +19,15 @@ public struct AgentStreamChunkState: Sendable {
     public init(streamMessage: AgentStreamMessage, threadId: String? = nil, createdAt: Date = Date()) {
         self.streamMessage = streamMessage
         self.threadId = threadId ?? streamMessage.threadId
-        self.status = streamMessage.status
+        self.status = streamMessage.status.messageStatus
         self.createdAt = createdAt
     }
 
     /// Updates stream metadata (such as status transitions from the stream list).
     public mutating func updateMetadata(_ message: AgentStreamMessage) {
         self.streamMessage = message
-        if message.status.priority > status.priority {
-            status = message.status
+        if message.status.messageStatus.priority > status.priority {
+            status = message.status.messageStatus
         }
     }
 

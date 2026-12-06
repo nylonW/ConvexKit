@@ -107,7 +107,8 @@ public enum AgentMessageRole: RawRepresentable, Codable, Hashable, Sendable {
     }
 }
 
-/// Delivery / lifecycle status of an ``AgentUIMessage`` or ``AgentStreamMessage``.
+/// Delivery / lifecycle status of an ``AgentUIMessage``. A stream has an
+/// ``AgentStreamStatus``, mapped to this by ``AgentStreamStatus/messageStatus``.
 public enum AgentMessageStatus: String, Codable, Hashable, Sendable {
     case pending
     case streaming
@@ -120,6 +121,56 @@ public enum AgentMessageStatus: String, Codable, Hashable, Sendable {
         case .pending: 0
         case .streaming: 1
         case .success, .failed: 2
+        }
+    }
+}
+
+/// Status of a stream in `@convex-dev/agent` (`vStreamMessage.status`).
+///
+/// `syncStreams` lists only `streaming` streams unless it's asked for more
+/// with `includeStatuses`. A status this version doesn't know decodes as
+/// ``other(_:)``.
+public enum AgentStreamStatus: RawRepresentable, Codable, Hashable, Sendable {
+    case streaming
+    case finished
+    case aborted
+    case other(String)
+
+    public var rawValue: String {
+        switch self {
+        case .streaming: "streaming"
+        case .finished: "finished"
+        case .aborted: "aborted"
+        case .other(let raw): raw
+        }
+    }
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "streaming": self = .streaming
+        case "finished": self = .finished
+        case "aborted": self = .aborted
+        default: self = .other(rawValue)
+        }
+    }
+
+    public init(from decoder: any Decoder) throws {
+        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    /// The status of the message the stream makes, as
+    /// `@convex-dev/agent`'s `statusFromStreamStatus` maps it.
+    public var messageStatus: AgentMessageStatus {
+        switch self {
+        case .streaming: .streaming
+        case .finished: .success
+        case .aborted: .failed
+        case .other: .pending
         }
     }
 }
@@ -468,7 +519,7 @@ public struct AgentStreamMessage: Codable, Hashable, Sendable {
     public var streamId: String
     public var order: Int
     public var stepOrder: Int
-    public var status: AgentMessageStatus
+    public var status: AgentStreamStatus
     public var agentName: String?
     public var format: String?
     public var threadId: String?
@@ -477,7 +528,7 @@ public struct AgentStreamMessage: Codable, Hashable, Sendable {
         streamId: String,
         order: Int,
         stepOrder: Int = 0,
-        status: AgentMessageStatus = .streaming,
+        status: AgentStreamStatus = .streaming,
         agentName: String? = nil,
         format: String? = "UIMessageChunk",
         threadId: String? = nil
