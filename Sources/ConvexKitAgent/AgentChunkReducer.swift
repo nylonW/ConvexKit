@@ -404,22 +404,14 @@ public func combineUIMessages(_ messages: [AgentUIMessage]) -> [AgentUIMessage] 
                 mergedText = [last.text, message.text].filter { !$0.isEmpty }.joined(separator: " ")
             }
 
-            let mergedStatus: AgentMessageStatus
-            if last.status == .failed || message.status == .failed {
-                mergedStatus = .failed
-            } else if last.status == .streaming || message.status == .streaming {
-                mergedStatus = .streaming
-            } else if last.status == .pending || message.status == .pending {
-                mergedStatus = .pending
-            } else {
-                mergedStatus = .success
-            }
-
             last.stepOrder = max(last.stepOrder, message.stepOrder)
             last.parts = mergedParts
             last.text = mergedText
-            last.status = mergedStatus
-            if last.agentName == nil { last.agentName = message.agentName }
+            // The newer step's status and agent, as in JS
+            // (`...pick(message, ["status", "metadata", "agentName"])`): a
+            // step that failed and was retried is a success.
+            last.status = message.status
+            last.agentName = message.agentName ?? last.agentName
             combined[combined.count - 1] = last
         } else {
             combined.append(message)

@@ -321,6 +321,29 @@ struct AgentModelAndReducerTests {
         #expect(try ConvexValue(encoding: parts) == page)
     }
 
+    /// `combineUIMessages` in JS gives the combined message the status of
+    /// its newest step, whatever the earlier ones had.
+    @Test func combinedStepsHaveTheStatusOfTheNewestStep() {
+        func combinedStatus(_ first: AgentMessageStatus, _ second: AgentMessageStatus) -> AgentMessageStatus? {
+            let steps = [
+                AgentUIMessage(id: "a", order: 1, stepOrder: 0, status: first, role: .assistant,
+                    parts: [.text(.init(text: "a"))], agentName: "first"),
+                AgentUIMessage(id: "b", order: 1, stepOrder: 1, status: second, role: .assistant,
+                    parts: [.text(.init(text: "b"))]),
+            ]
+            let combined = combineUIMessages(steps.reversed())
+            #expect(combined.count == 1)
+            // An agent name a newer step doesn't have stays.
+            #expect(combined.first?.agentName == "first")
+            return combined.first?.status
+        }
+        #expect(combinedStatus(.failed, .success) == .success)
+        #expect(combinedStatus(.success, .failed) == .failed)
+        #expect(combinedStatus(.success, .streaming) == .streaming)
+        #expect(combinedStatus(.streaming, .pending) == .pending)
+        #expect(combinedStatus(.failed, .streaming) == .streaming)
+    }
+
     @Test func startOrderRoundsDownToMultiplesOfTen() {
         #expect(AgentDeltaStreams.roundStartOrder(-5) == 0)
         #expect(AgentDeltaStreams.roundStartOrder(0) == 0)
