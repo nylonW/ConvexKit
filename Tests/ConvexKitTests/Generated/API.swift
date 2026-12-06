@@ -140,6 +140,9 @@ public enum API {
         /// The query `types:echoAny`.
         public static let echoAny = QueryReference<EchoAnyArgs, ConvexValue>("types:echoAny")
 
+        /// The query `types:echoTagged`.
+        public static let echoTagged = QueryReference<EchoTaggedArgs, EchoTaggedResult>("types:echoTagged")
+
         /// The action `types:greet`.
         public static let greet = ActionReference<GreetArgs, String>("types:greet")
 
@@ -418,6 +421,316 @@ public enum API {
 
             public init(value: ConvexValue) {
                 self.value = value
+            }
+        }
+
+        public struct EchoTaggedArgs: Codable, Hashable, Sendable {
+            public var contract: Contract
+            public var value: Value
+
+            public init(contract: Contract = ._2, value: Value) {
+                self.contract = contract
+                self.value = value
+            }
+
+            public enum Contract: Double, Codable, Hashable, Sendable, CaseIterable {
+                case _2 = 2
+            }
+
+            public struct Value: Codable, Hashable, Sendable {
+                public var level: Level
+                public var result: Result
+                public var sent: Sent
+
+                public init(level: Level, result: Result, sent: Sent) {
+                    self.level = level
+                    self.result = result
+                    self.sent = sent
+                }
+
+                public enum Level: Double, Codable, Hashable, Sendable, CaseIterable {
+                    case _1 = 1
+                    case _2_5 = 2.5
+                    case minus1 = -1
+                }
+
+                public enum Result: Codable, Hashable, Sendable {
+                    case okFalse(OkFalse)
+                    case cancelled(Cancelled)
+                    case found(Found)
+
+                    private enum TagKey: String, CodingKey {
+                        case ok = "ok"
+                        case kind = "kind"
+                    }
+
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: TagKey.self)
+                        let ok = try? container.decodeIfPresent(Bool.self, forKey: .ok)
+                        let kind = try? container.decodeIfPresent(String.self, forKey: .kind)
+                        switch (ok, kind) {
+                        case (false?, _): self = .okFalse(try OkFalse(from: decoder))
+                        case (true?, "cancelled"?): self = .cancelled(try Cancelled(from: decoder))
+                        case (true?, "found"?): self = .found(try Found(from: decoder))
+                        default:
+                            throw DecodingError.dataCorruptedError(
+                                forKey: .ok, in: container, debugDescription: "No variant matches ok \(ok.map { "\($0)" } ?? "missing"), kind \(kind.map { "\($0)" } ?? "missing").")
+                        }
+                    }
+
+                    public func encode(to encoder: any Encoder) throws {
+                        switch self {
+                        case .okFalse(let value): try value.encode(to: encoder)
+                        case .cancelled(let value): try value.encode(to: encoder)
+                        case .found(let value): try value.encode(to: encoder)
+                        }
+                    }
+
+                    public struct OkFalse: Codable, Hashable, Sendable {
+                        public var error: Error
+                        public var ok: Bool
+
+                        public init(error: Error, ok: Bool = false) {
+                            self.error = error
+                            self.ok = ok
+                        }
+
+                        public struct Error: Codable, Hashable, Sendable {
+                            public var kind: Kind
+                            public var message: String
+
+                            public init(kind: Kind = .app_error, message: String) {
+                                self.kind = kind
+                                self.message = message
+                            }
+
+                            public enum Kind: String, Codable, Hashable, Sendable, CaseIterable {
+                                case app_error = "app_error"
+                            }
+                        }
+                    }
+
+                    public struct Cancelled: Codable, Hashable, Sendable {
+                        public var kind: Kind
+                        public var ok: Bool
+
+                        public init(kind: Kind = .cancelled, ok: Bool = true) {
+                            self.kind = kind
+                            self.ok = ok
+                        }
+
+                        public enum Kind: String, Codable, Hashable, Sendable, CaseIterable {
+                            case cancelled = "cancelled"
+                        }
+                    }
+
+                    public struct Found: Codable, Hashable, Sendable {
+                        public var kind: Kind
+                        public var name: String
+                        public var ok: Bool
+
+                        public init(kind: Kind = .found, name: String, ok: Bool = true) {
+                            self.kind = kind
+                            self.name = name
+                            self.ok = ok
+                        }
+
+                        public enum Kind: String, Codable, Hashable, Sendable, CaseIterable {
+                            case found = "found"
+                        }
+                    }
+                }
+
+                public enum Sent: Codable, Hashable, Sendable {
+                    case okTrue(OkTrue)
+                    case okFalse(OkFalse)
+
+                    private enum TagKey: String, CodingKey {
+                        case tag = "ok"
+                    }
+
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: TagKey.self)
+                        let tag = try container.decode(Bool.self, forKey: .tag)
+                        switch tag {
+                        case true: self = .okTrue(try OkTrue(from: decoder))
+                        case false: self = .okFalse(try OkFalse(from: decoder))
+                        }
+                    }
+
+                    public func encode(to encoder: any Encoder) throws {
+                        switch self {
+                        case .okTrue(let value): try value.encode(to: encoder)
+                        case .okFalse(let value): try value.encode(to: encoder)
+                        }
+                    }
+
+                    public struct OkTrue: Codable, Hashable, Sendable {
+                        public var ok: Bool
+
+                        public init(ok: Bool = true) {
+                            self.ok = ok
+                        }
+                    }
+
+                    public struct OkFalse: Codable, Hashable, Sendable {
+                        public var message: String
+                        public var ok: Bool
+
+                        public init(message: String, ok: Bool = false) {
+                            self.message = message
+                            self.ok = ok
+                        }
+                    }
+                }
+            }
+        }
+
+        public struct EchoTaggedResult: Codable, Hashable, Sendable {
+            public var level: Level
+            public var result: Result
+            public var sent: Sent
+
+            public init(level: Level, result: Result, sent: Sent) {
+                self.level = level
+                self.result = result
+                self.sent = sent
+            }
+
+            public enum Level: Double, Codable, Hashable, Sendable, CaseIterable {
+                case _1 = 1
+                case _2_5 = 2.5
+                case minus1 = -1
+            }
+
+            public enum Result: Codable, Hashable, Sendable {
+                case okFalse(OkFalse)
+                case cancelled(Cancelled)
+                case found(Found)
+
+                private enum TagKey: String, CodingKey {
+                    case ok = "ok"
+                    case kind = "kind"
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: TagKey.self)
+                    let ok = try? container.decodeIfPresent(Bool.self, forKey: .ok)
+                    let kind = try? container.decodeIfPresent(String.self, forKey: .kind)
+                    switch (ok, kind) {
+                    case (false?, _): self = .okFalse(try OkFalse(from: decoder))
+                    case (true?, "cancelled"?): self = .cancelled(try Cancelled(from: decoder))
+                    case (true?, "found"?): self = .found(try Found(from: decoder))
+                    default:
+                        throw DecodingError.dataCorruptedError(
+                            forKey: .ok, in: container, debugDescription: "No variant matches ok \(ok.map { "\($0)" } ?? "missing"), kind \(kind.map { "\($0)" } ?? "missing").")
+                    }
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    switch self {
+                    case .okFalse(let value): try value.encode(to: encoder)
+                    case .cancelled(let value): try value.encode(to: encoder)
+                    case .found(let value): try value.encode(to: encoder)
+                    }
+                }
+
+                public struct OkFalse: Codable, Hashable, Sendable {
+                    public var error: Error
+                    public var ok: Bool
+
+                    public init(error: Error, ok: Bool = false) {
+                        self.error = error
+                        self.ok = ok
+                    }
+
+                    public struct Error: Codable, Hashable, Sendable {
+                        public var kind: Kind
+                        public var message: String
+
+                        public init(kind: Kind = .app_error, message: String) {
+                            self.kind = kind
+                            self.message = message
+                        }
+
+                        public enum Kind: String, Codable, Hashable, Sendable, CaseIterable {
+                            case app_error = "app_error"
+                        }
+                    }
+                }
+
+                public struct Cancelled: Codable, Hashable, Sendable {
+                    public var kind: Kind
+                    public var ok: Bool
+
+                    public init(kind: Kind = .cancelled, ok: Bool = true) {
+                        self.kind = kind
+                        self.ok = ok
+                    }
+
+                    public enum Kind: String, Codable, Hashable, Sendable, CaseIterable {
+                        case cancelled = "cancelled"
+                    }
+                }
+
+                public struct Found: Codable, Hashable, Sendable {
+                    public var kind: Kind
+                    public var name: String
+                    public var ok: Bool
+
+                    public init(kind: Kind = .found, name: String, ok: Bool = true) {
+                        self.kind = kind
+                        self.name = name
+                        self.ok = ok
+                    }
+
+                    public enum Kind: String, Codable, Hashable, Sendable, CaseIterable {
+                        case found = "found"
+                    }
+                }
+            }
+
+            public enum Sent: Codable, Hashable, Sendable {
+                case okTrue(OkTrue)
+                case okFalse(OkFalse)
+
+                private enum TagKey: String, CodingKey {
+                    case tag = "ok"
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: TagKey.self)
+                    let tag = try container.decode(Bool.self, forKey: .tag)
+                    switch tag {
+                    case true: self = .okTrue(try OkTrue(from: decoder))
+                    case false: self = .okFalse(try OkFalse(from: decoder))
+                    }
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    switch self {
+                    case .okTrue(let value): try value.encode(to: encoder)
+                    case .okFalse(let value): try value.encode(to: encoder)
+                    }
+                }
+
+                public struct OkTrue: Codable, Hashable, Sendable {
+                    public var ok: Bool
+
+                    public init(ok: Bool = true) {
+                        self.ok = ok
+                    }
+                }
+
+                public struct OkFalse: Codable, Hashable, Sendable {
+                    public var message: String
+                    public var ok: Bool
+
+                    public init(message: String, ok: Bool = false) {
+                        self.message = message
+                        self.ok = ok
+                    }
+                }
             }
         }
 

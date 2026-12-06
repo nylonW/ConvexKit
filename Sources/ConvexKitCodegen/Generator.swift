@@ -17,7 +17,7 @@ import Foundation
 /// | `v.optional(x)`, `v.union(x, v.null())` | `X?` |
 /// | `v.literal("a")`, a union of string literals | an enum with `String` raw values |
 /// | `v.literal(2)`, a union of number literals | an enum with `Double` raw values |
-/// | a union of objects told apart by a literal field | an enum with payloads |
+/// | a union of objects told apart by string or boolean literal fields | an enum with payloads |
 /// | `v.null()` | `ConvexNull` |
 /// | `v.any()`, any other union, no validator | `ConvexValue` |
 ///
@@ -141,10 +141,33 @@ private struct Property {
 
 private struct TaggedUnion {
     var name: String
-    /// The field whose literal value tells the variants apart.
-    var tag: String
-    var variants: [(caseName: String, tagValue: String, type: String)] = []
+    /// The fields whose literal values tell the variants apart, in the order
+    /// they're read. Usually one, like `kind`.
+    var tags: [Tag]
+    var variants: [Variant] = []
     var nested: [Declaration] = []
+
+    struct Tag {
+        /// The field's name in Convex.
+        var key: String
+        /// The name of the `TagKey` case and of the local it's decoded into.
+        var name: String
+        var isBoolean: Bool
+    }
+
+    struct Variant {
+        var caseName: String
+        /// The variant's value for each tag, `nil` where it doesn't have
+        /// that tag as a literal, so any value matches.
+        var values: [Validator.Literal?]
+        var type: String
+    }
+
+    /// Whether one tag that every variant has decides, read with
+    /// `decode` rather than `decodeIfPresent`.
+    var hasSingleTag: Bool {
+        tags.count == 1 && variants.allSatisfy { $0.values[0] != nil }
+    }
 }
 
 private struct Scope {
@@ -427,8 +450,27 @@ private struct Builder {
         return typeName
     }
 
-    /// Makes an enum with payloads for a union of objects that all have a
-    /// field holding a different string literal, like `kind` or `type`.
+    /// Makes an enum with payloads for a union of objects told apart by
+    /// fields holding literals.
+    ///
+    /// The tags are chosen in this order:
+    ///
+    /// 1. One field that every variant has, as a required string literal
+    ///    with a value of its own, like `kind` or `type` (preferred, in that
+    ///    order), else the first such field by name.
+    /// 2. The same with a boolean literal, like `ok: true` and `ok: false`.
+    /// 3. Several fields, read together, when some variants lack a tag or
+    ///    share its value, like `{ok: false, error}` beside
+    ///    `{ok: true, kind: "found", ...}`. A variant without a field as a
+    ///    required literal matches any value of it. The fields most variants
+    ///    have come first (then `type`, `kind`, then by name), and each one
+    ///    is used only if it tells apart variants the ones before it didn't.
+    ///
+    /// When no choice tells every pair of variants apart, there's no enum.
+    ///
+    /// A case is named after the variant's string tags (`found`), or, if it
+    /// has none, its boolean ones (`okFalse`). If those names clash, each
+    /// case is named after all its tags.
     private mutating func taggedUnion(
         _ variants: [Validator], named name: String, in scope: inout Scope
     ) -> String? {
@@ -437,29 +479,100 @@ private struct Builder {
         }
         guard objects.count == variants.count else { return nil }
 
-        func tagValues(_ field: String) -> [String]? {
-            let values = objects.compactMap { fields -> String? in
-                guard let match = fields.first(where: { $0.name == field }), !match.isOptional,
-                    case .literal(.string(let value)) = match.validator
-                else { return nil }
-                return value
+        /// The literal a variant has for a field, if it's a required string
+        /// or boolean literal.
+        func literal(_ field: String, in fields: [Validator.Field]) -> Validator.Literal? {
+            guard let match = fields.first(where: { $0.name == field }), !match.isOptional,
+                case .literal(let value) = match.validator
+            else { return nil }
+            switch value {
+            case .string, .boolean: return value
+            case .number, .other: return nil
             }
-            return values.count == objects.count && Set(values).count == values.count ? values : nil
-        }
-        let candidates = objects[0].map(\.name).sorted { a, b in
-            let preferred = ["type", "kind"]
-            return (preferred.firstIndex(of: a) ?? preferred.count, a) < (preferred.firstIndex(of: b) ?? preferred.count, b)
-        }
-        guard let tag = candidates.first(where: { tagValues($0) != nil }), let values = tagValues(tag) else {
-            return nil
         }
 
-        var union = TaggedUnion(name: scope.names.unique(SwiftNames.typeName(name)), tag: tag)
+        func isBoolean(_ value: Validator.Literal) -> Bool {
+            if case .boolean = value { true } else { false }
+        }
+
+        func tagValues(_ field: String, boolean: Bool) -> [Validator.Literal]? {
+            let values = objects.compactMap { literal(field, in: $0) }.filter { isBoolean($0) == boolean }
+            return values.count == objects.count && Set(values).count == values.count ? values : nil
+        }
+
+        let preferred = ["type", "kind"]
+        func rank(_ field: String) -> Int { preferred.firstIndex(of: field) ?? preferred.count }
+
+        var tags: [(key: String, isBoolean: Bool)] = []
+        let singleCandidates = objects[0].map(\.name).sorted { (rank($0), $0) < (rank($1), $1) }
+        if let tag = singleCandidates.first(where: { tagValues($0, boolean: false) != nil }) {
+            tags = [(tag, false)]
+        } else if let tag = singleCandidates.first(where: { tagValues($0, boolean: true) != nil }) {
+            tags = [(tag, true)]
+        } else {
+            // Fields that are a literal of one kind wherever they're one.
+            var coverage: [String: (count: Int, isBoolean: Bool)] = [:]
+            var mixed: Set<String> = []
+            for fields in objects {
+                for field in fields {
+                    guard let value = literal(field.name, in: fields) else { continue }
+                    if let existing = coverage[field.name], existing.isBoolean != isBoolean(value) {
+                        mixed.insert(field.name)
+                    }
+                    coverage[field.name, default: (0, isBoolean(value))].count += 1
+                }
+            }
+            let candidates = coverage.filter { !mixed.contains($0.key) && $0.value.count > 1 }.sorted { a, b in
+                (-a.value.count, rank(a.key), a.key) < (-b.value.count, rank(b.key), b.key)
+            }
+            var unresolved = Set(
+                objects.indices.flatMap { a in objects.indices.filter { $0 > a }.map { [a, $0] } })
+            for (key, info) in candidates where !unresolved.isEmpty {
+                let values = objects.map { literal(key, in: $0) }
+                let resolved = unresolved.filter { pair in
+                    guard let a = values[pair[0]], let b = values[pair[1]] else { return false }
+                    return a != b
+                }
+                guard !resolved.isEmpty else { continue }
+                unresolved.subtract(resolved)
+                tags.append((key, info.isBoolean))
+            }
+            guard unresolved.isEmpty, !tags.isEmpty else { return nil }
+        }
+        let patterns = objects.map { fields in tags.map { literal($0.key, in: fields) } }
+
+        // Names: the string tags, else the boolean ones, else all of them.
+        func words(_ pattern: [Validator.Literal?], stringsOnly: Bool) -> String {
+            zip(tags, pattern).compactMap { tag, value -> String? in
+                switch value {
+                case .string(let text)?: text
+                case .boolean(let flag)? where !stringsOnly: "\(tag.key)-\(flag)"
+                default: nil
+                }
+            }.joined(separator: "-")
+        }
+        var names = patterns.map { pattern in
+            let strings = words(pattern, stringsOnly: true)
+            return strings.isEmpty ? words(pattern, stringsOnly: false) : strings
+        }
+        if Set(names).count < names.count {
+            names = patterns.map { words($0, stringsOnly: false) }
+        }
+
+        var tagNames = NameScope()
+        _ = tagNames.unique("container")
+        _ = tagNames.unique("decoder")
+        var union = TaggedUnion(
+            name: scope.names.unique(SwiftNames.typeName(name)),
+            tags: tags.map { tag in
+                .init(key: tag.key, name: tagNames.unique(SwiftNames.memberName(tag.key)), isBoolean: tag.isBoolean)
+            })
         var inner = Scope()
         var caseNames = NameScope()
-        for (fields, value) in zip(objects, values) {
-            let type = structure(fields, named: SwiftNames.typeName(value), in: &inner, allowDocument: false)
-            union.variants.append((caseNames.unique(SwiftNames.caseName(value)), value, type))
+        for (index, fields) in objects.enumerated() {
+            let type = structure(fields, named: SwiftNames.typeName(names[index]), in: &inner, allowDocument: false)
+            union.variants.append(
+                .init(caseName: caseNames.unique(SwiftNames.caseName(names[index])), values: patterns[index], type: type))
         }
         union.nested = inner.declarations
         scope.declarations.append(.taggedUnion(union))
@@ -634,31 +747,10 @@ private struct Builder {
                     writer.line("case \(variant.caseName)(\(variant.type))")
                 }
 
-                writer.separator()
-                writer.block("private enum TagKey: String, CodingKey") { writer in
-                    writer.line("case tag = \(SwiftNames.literal(union.tag))")
-                }
-
-                writer.separator()
-                writer.block("\(access) init(from decoder: any Decoder) throws") { writer in
-                    writer.line("let container = try decoder.container(keyedBy: TagKey.self)")
-                    writer.line("let tag = try container.decode(String.self, forKey: .tag)")
-                    writer.line("switch tag {")
-                    for variant in union.variants {
-                        writer.line(
-                            "case \(SwiftNames.literal(variant.tagValue)): "
-                                + "self = .\(variant.caseName)(try \(variant.type)(from: decoder))")
-                    }
-                    writer.line("default:")
-                    writer.indented { writer in
-                        writer.line("throw DecodingError.dataCorruptedError(")
-                        writer.indented { writer in
-                            writer.line(
-                                "forKey: .tag, in: container, debugDescription: "
-                                    + "\"Unknown \(union.tag) \\\"\\(tag)\\\".\")")
-                        }
-                    }
-                    writer.line("}")
+                if union.hasSingleTag {
+                    writeSingleTagDecoding(union, to: &writer)
+                } else {
+                    writeMultipleTagDecoding(union, to: &writer)
                 }
 
                 writer.separator()
@@ -675,6 +767,90 @@ private struct Builder {
                     write(nested, to: &writer)
                 }
             }
+        }
+    }
+
+    /// Decoding by one tag every variant has: `switch` on its value.
+    private func writeSingleTagDecoding(_ union: TaggedUnion, to writer: inout Writer) {
+        let tag = union.tags[0]
+        writer.separator()
+        writer.block("private enum TagKey: String, CodingKey") { writer in
+            writer.line("case tag = \(SwiftNames.literal(tag.key))")
+        }
+
+        writer.separator()
+        writer.block("\(writer.accessLevel) init(from decoder: any Decoder) throws") { writer in
+            writer.line("let container = try decoder.container(keyedBy: TagKey.self)")
+            writer.line("let tag = try container.decode(\(tag.isBoolean ? "Bool" : "String").self, forKey: .tag)")
+            writer.line("switch tag {")
+            for variant in union.variants {
+                writer.line(
+                    "case \(Self.pattern(variant.values[0]!)): "
+                        + "self = .\(variant.caseName)(try \(variant.type)(from: decoder))")
+            }
+            // A Bool with a case for true and for false is covered.
+            if !(tag.isBoolean && union.variants.count == 2) {
+                writer.line("default:")
+                writer.indented { writer in
+                    writer.line("throw DecodingError.dataCorruptedError(")
+                    writer.indented { writer in
+                        writer.line(
+                            "forKey: .tag, in: container, debugDescription: "
+                                + "\"Unknown \(tag.key) \\\"\\(tag)\\\".\")")
+                    }
+                }
+            }
+            writer.line("}")
+        }
+    }
+
+    /// Decoding by several tags, or by one some variants lack: each tag is
+    /// read if it's there, and a `switch` on all of them picks the variant.
+    private func writeMultipleTagDecoding(_ union: TaggedUnion, to writer: inout Writer) {
+        writer.separator()
+        writer.block("private enum TagKey: String, CodingKey") { writer in
+            for tag in union.tags {
+                writer.line("case \(tag.name) = \(SwiftNames.literal(tag.key))")
+            }
+        }
+
+        writer.separator()
+        writer.block("\(writer.accessLevel) init(from decoder: any Decoder) throws") { writer in
+            writer.line("let container = try decoder.container(keyedBy: TagKey.self)")
+            for tag in union.tags {
+                writer.line(
+                    "let \(tag.name) = try? container.decodeIfPresent("
+                        + "\(tag.isBoolean ? "Bool" : "String").self, forKey: .\(tag.name))")
+            }
+            let names = union.tags.map(\.name)
+            let subject = names.count == 1 ? names[0] : "(\(names.joined(separator: ", ")))"
+            writer.line("switch \(subject) {")
+            for variant in union.variants {
+                let patterns = variant.values.map { $0.map { Self.pattern($0) + "?" } ?? "_" }
+                let pattern = patterns.count == 1 ? patterns[0] : "(\(patterns.joined(separator: ", ")))"
+                writer.line("case \(pattern): self = .\(variant.caseName)(try \(variant.type)(from: decoder))")
+            }
+            writer.line("default:")
+            writer.indented { writer in
+                let found = union.tags.map { "\($0.key) \\(\($0.name).map { \"\\($0)\" } ?? \"missing\")" }
+                writer.line("throw DecodingError.dataCorruptedError(")
+                writer.indented { writer in
+                    writer.line(
+                        "forKey: .\(union.tags[0].name), in: container, debugDescription: "
+                            + "\"No variant matches \(found.joined(separator: ", ")).\")")
+                }
+            }
+            writer.line("}")
+        }
+    }
+
+    /// A tag's value as a Swift pattern.
+    private static func pattern(_ value: Validator.Literal) -> String {
+        switch value {
+        case .string(let text): SwiftNames.literal(text)
+        case .boolean(let flag): "\(flag)"
+        case .number(let number): SwiftNames.literal(number: number)
+        case .other: "_"
         }
     }
 }

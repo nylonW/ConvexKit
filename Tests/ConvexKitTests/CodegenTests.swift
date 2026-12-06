@@ -47,6 +47,45 @@ import Testing
         #expect(try encoded.decode(Value.self) == value)
     }
 
+    /// The tagged unions and number literals in Generated/API.swift code as
+    /// the validators they come from expect.
+    @Test func taggedUnionsAndNumberLiteralsRoundTrip() throws {
+        typealias Args = API.types.EchoTaggedArgs
+        typealias Value = Args.Value
+        let args = Args(
+            value: .init(level: ._2_5, result: .found(.init(name: "Ladybird")), sent: .okFalse(.init(message: "No"))))
+        let encoded = try ConvexValue(encoding: args)
+        #expect(
+            encoded == [
+                "contract": 2,
+                "value": [
+                    "level": 2.5,
+                    "result": ["ok": true, "kind": "found", "name": "Ladybird"],
+                    "sent": ["ok": false, "message": "No"],
+                ],
+            ])
+        #expect(try encoded.decode(Args.self) == args)
+
+        let results: [(ConvexValue, Value.Result)] = [
+            (["ok": false, "error": ["kind": "app_error", "message": "Down"]], .okFalse(.init(error: .init(message: "Down")))),
+            (["ok": true, "kind": "cancelled"], .cancelled(.init())),
+            (["ok": true, "kind": "found", "name": "Ant"], .found(.init(name: "Ant"))),
+        ]
+        for (value, expected) in results {
+            #expect(try value.decode(Value.Result.self) == expected)
+            #expect(try ConvexValue(encoding: expected) == value)
+        }
+        #expect(try (["ok": true] as ConvexValue).decode(Value.Sent.self) == .okTrue(.init()))
+        #expect(try (2.0 as ConvexValue).decode(Args.Contract.self) == ._2)
+        #expect(try (-1.0 as ConvexValue).decode(Value.Level.self) == .minus1)
+
+        // Values no variant has.
+        #expect(throws: DecodingError.self) { try (["ok": true, "kind": "lost"] as ConvexValue).decode(Value.Result.self) }
+        #expect(throws: DecodingError.self) { try (["kind": "found", "name": "Ant"] as ConvexValue).decode(Value.Result.self) }
+        #expect(throws: DecodingError.self) { try (["message": "No"] as ConvexValue).decode(Value.Sent.self) }
+        #expect(throws: DecodingError.self) { try (3.0 as ConvexValue).decode(Args.Contract.self) }
+    }
+
     @Test func modulesInDirectoriesNest() throws {
         let code = try generate(
             #"""
@@ -108,6 +147,105 @@ import Testing
              "returns": {"type": "union", "value": [{"type": "string"}, {"type": "number"}, {"type": "null"}]}}
             """#)
         #expect(code.contains(#"public static let get = QueryReference<[String: ConvexValue], ConvexValue>("things:get")"#))
+    }
+
+    @Test func aUnionTaggedByABooleanIsAnEnumWithPayloads() throws {
+        let code = try generate(
+            #"""
+            {"identifier": "chats.js:send", "functionType": "Action", "visibility": {"kind": "public"},
+             "args": {"type": "object", "value": {}},
+             "returns": {"type": "union", "value": [
+                {"type": "object", "value": {"ok": {"fieldType": {"type": "literal", "value": true}, "optional": false}}},
+                {"type": "object", "value": {
+                    "ok": {"fieldType": {"type": "literal", "value": false}, "optional": false},
+                    "message": {"fieldType": {"type": "string"}, "optional": false}}}
+             ]}}
+            """#)
+        #expect(code.contains(#"public static let send = ActionReference<NoArgs, SendResult>("chats:send")"#))
+        #expect(code.contains("case okTrue(OkTrue)"))
+        #expect(code.contains("case okFalse(OkFalse)"))
+        #expect(code.contains("let tag = try container.decode(Bool.self, forKey: .tag)"))
+        #expect(code.contains("case true: self = .okTrue(try OkTrue(from: decoder))"))
+        #expect(code.contains("case false: self = .okFalse(try OkFalse(from: decoder))"))
+        // A Bool switch with both cases is exhaustive; a default would warn.
+        #expect(!code.contains("default:"))
+        // The only value a boolean literal can have is its default.
+        #expect(code.contains("public init(ok: Bool = true)"))
+        #expect(code.contains("public init(message: String, ok: Bool = false)"))
+    }
+
+    @Test func aUnionWhoseTagSomeVariantsLackIsToldApartByMoreTags() throws {
+        let code = try generate(
+            #"""
+            {"identifier": "scan.js:identify", "functionType": "Action", "visibility": {"kind": "public"},
+             "args": {"type": "object", "value": {}},
+             "returns": {"type": "union", "value": [
+                {"type": "object", "value": {
+                    "ok": {"fieldType": {"type": "literal", "value": false}, "optional": false},
+                    "error": {"fieldType": {"type": "string"}, "optional": false}}},
+                {"type": "object", "value": {
+                    "ok": {"fieldType": {"type": "literal", "value": true}, "optional": false},
+                    "kind": {"fieldType": {"type": "literal", "value": "cancelled"}, "optional": false}}},
+                {"type": "object", "value": {
+                    "ok": {"fieldType": {"type": "literal", "value": true}, "optional": false},
+                    "kind": {"fieldType": {"type": "literal", "value": "found"}, "optional": false},
+                    "name": {"fieldType": {"type": "string"}, "optional": false}}}
+             ]}}
+            """#)
+        #expect(code.contains(#"public static let identify = ActionReference<NoArgs, IdentifyResult>("scan:identify")"#))
+        #expect(code.contains("case okFalse(OkFalse)"))
+        #expect(code.contains("case cancelled(Cancelled)"))
+        #expect(code.contains("case found(Found)"))
+        // `ok` is read first, as every variant has it.
+        #expect(code.contains("let ok = try? container.decodeIfPresent(Bool.self, forKey: .ok)"))
+        #expect(code.contains("let kind = try? container.decodeIfPresent(String.self, forKey: .kind)"))
+        #expect(code.contains("switch (ok, kind) {"))
+        #expect(code.contains("case (false?, _): self = .okFalse(try OkFalse(from: decoder))"))
+        #expect(code.contains(#"case (true?, "found"?): self = .found(try Found(from: decoder))"#))
+    }
+
+    @Test func casesAreNamedAfterAllTheirTagsWhenTheirStringTagsClash() throws {
+        let code = try generate(
+            #"""
+            {"identifier": "jobs.js:status", "functionType": "Query", "visibility": {"kind": "public"},
+             "args": {"type": "object", "value": {}},
+             "returns": {"type": "union", "value": [
+                {"type": "object", "value": {
+                    "ok": {"fieldType": {"type": "literal", "value": true}, "optional": false},
+                    "kind": {"fieldType": {"type": "literal", "value": "done"}, "optional": false}}},
+                {"type": "object", "value": {
+                    "ok": {"fieldType": {"type": "literal", "value": false}, "optional": false},
+                    "kind": {"fieldType": {"type": "literal", "value": "done"}, "optional": false}}},
+                {"type": "object", "value": {
+                    "ok": {"fieldType": {"type": "literal", "value": false}, "optional": false},
+                    "kind": {"fieldType": {"type": "literal", "value": "queued"}, "optional": false}}}
+             ]}}
+            """#)
+        #expect(code.contains("case doneOkTrue(DoneOkTrue)"))
+        #expect(code.contains("case doneOkFalse(DoneOkFalse)"))
+        #expect(code.contains("case queuedOkFalse(QueuedOkFalse)"))
+        // Every variant has both, so `kind` comes first, as it's preferred.
+        #expect(code.contains("switch (kind, ok) {"))
+        #expect(code.contains(#"case ("queued"?, false?): self = .queuedOkFalse(try QueuedOkFalse(from: decoder))"#))
+    }
+
+    @Test func aUnionNoTagsTellApartIsAConvexValue() throws {
+        let code = try generate(
+            #"""
+            {"identifier": "things.js:get", "functionType": "Query", "visibility": {"kind": "public"},
+             "args": {"type": "object", "value": {}},
+             "returns": {"type": "union", "value": [
+                {"type": "object", "value": {
+                    "ok": {"fieldType": {"type": "literal", "value": true}, "optional": false},
+                    "a": {"fieldType": {"type": "string"}, "optional": false}}},
+                {"type": "object", "value": {
+                    "ok": {"fieldType": {"type": "literal", "value": true}, "optional": false},
+                    "b": {"fieldType": {"type": "string"}, "optional": false}}},
+                {"type": "object", "value": {
+                    "kind": {"fieldType": {"type": "literal", "value": "c"}, "optional": true}}}
+             ]}}
+            """#)
+        #expect(code.contains(#"public static let get = QueryReference<NoArgs, ConvexValue>("things:get")"#))
     }
 
     @Test func numberLiteralsAreEnumsWithTheirValues() throws {

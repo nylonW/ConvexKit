@@ -915,6 +915,324 @@
       "args": {
         "type": "object",
         "value": {
+          "contract": {
+            "fieldType": {
+              "type": "literal",
+              "value": 2
+            },
+            "optional": false
+          },
+          "value": {
+            "fieldType": {
+              "type": "object",
+              "value": {
+                "level": {
+                  "fieldType": {
+                    "type": "union",
+                    "value": [
+                      {
+                        "type": "literal",
+                        "value": 1
+                      },
+                      {
+                        "type": "literal",
+                        "value": 2.5
+                      },
+                      {
+                        "type": "literal",
+                        "value": -1
+                      }
+                    ]
+                  },
+                  "optional": false
+                },
+                "result": {
+                  "fieldType": {
+                    "type": "union",
+                    "value": [
+                      {
+                        "type": "object",
+                        "value": {
+                          "error": {
+                            "fieldType": {
+                              "type": "object",
+                              "value": {
+                                "kind": {
+                                  "fieldType": {
+                                    "type": "literal",
+                                    "value": "app_error"
+                                  },
+                                  "optional": false
+                                },
+                                "message": {
+                                  "fieldType": {
+                                    "type": "string"
+                                  },
+                                  "optional": false
+                                }
+                              }
+                            },
+                            "optional": false
+                          },
+                          "ok": {
+                            "fieldType": {
+                              "type": "literal",
+                              "value": false
+                            },
+                            "optional": false
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "value": {
+                          "kind": {
+                            "fieldType": {
+                              "type": "literal",
+                              "value": "cancelled"
+                            },
+                            "optional": false
+                          },
+                          "ok": {
+                            "fieldType": {
+                              "type": "literal",
+                              "value": true
+                            },
+                            "optional": false
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "value": {
+                          "kind": {
+                            "fieldType": {
+                              "type": "literal",
+                              "value": "found"
+                            },
+                            "optional": false
+                          },
+                          "name": {
+                            "fieldType": {
+                              "type": "string"
+                            },
+                            "optional": false
+                          },
+                          "ok": {
+                            "fieldType": {
+                              "type": "literal",
+                              "value": true
+                            },
+                            "optional": false
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "optional": false
+                },
+                "sent": {
+                  "fieldType": {
+                    "type": "union",
+                    "value": [
+                      {
+                        "type": "object",
+                        "value": {
+                          "ok": {
+                            "fieldType": {
+                              "type": "literal",
+                              "value": true
+                            },
+                            "optional": false
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "value": {
+                          "message": {
+                            "fieldType": {
+                              "type": "string"
+                            },
+                            "optional": false
+                          },
+                          "ok": {
+                            "fieldType": {
+                              "type": "literal",
+                              "value": false
+                            },
+                            "optional": false
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "optional": false
+                }
+              }
+            },
+            "optional": false
+          }
+        }
+      },
+      "functionType": "Query",
+      "identifier": "types.js:echoTagged",
+      "returns": {
+        "type": "object",
+        "value": {
+          "level": {
+            "fieldType": {
+              "type": "union",
+              "value": [
+                {
+                  "type": "literal",
+                  "value": 1
+                },
+                {
+                  "type": "literal",
+                  "value": 2.5
+                },
+                {
+                  "type": "literal",
+                  "value": -1
+                }
+              ]
+            },
+            "optional": false
+          },
+          "result": {
+            "fieldType": {
+              "type": "union",
+              "value": [
+                {
+                  "type": "object",
+                  "value": {
+                    "error": {
+                      "fieldType": {
+                        "type": "object",
+                        "value": {
+                          "kind": {
+                            "fieldType": {
+                              "type": "literal",
+                              "value": "app_error"
+                            },
+                            "optional": false
+                          },
+                          "message": {
+                            "fieldType": {
+                              "type": "string"
+                            },
+                            "optional": false
+                          }
+                        }
+                      },
+                      "optional": false
+                    },
+                    "ok": {
+                      "fieldType": {
+                        "type": "literal",
+                        "value": false
+                      },
+                      "optional": false
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "value": {
+                    "kind": {
+                      "fieldType": {
+                        "type": "literal",
+                        "value": "cancelled"
+                      },
+                      "optional": false
+                    },
+                    "ok": {
+                      "fieldType": {
+                        "type": "literal",
+                        "value": true
+                      },
+                      "optional": false
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "value": {
+                    "kind": {
+                      "fieldType": {
+                        "type": "literal",
+                        "value": "found"
+                      },
+                      "optional": false
+                    },
+                    "name": {
+                      "fieldType": {
+                        "type": "string"
+                      },
+                      "optional": false
+                    },
+                    "ok": {
+                      "fieldType": {
+                        "type": "literal",
+                        "value": true
+                      },
+                      "optional": false
+                    }
+                  }
+                }
+              ]
+            },
+            "optional": false
+          },
+          "sent": {
+            "fieldType": {
+              "type": "union",
+              "value": [
+                {
+                  "type": "object",
+                  "value": {
+                    "ok": {
+                      "fieldType": {
+                        "type": "literal",
+                        "value": true
+                      },
+                      "optional": false
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "value": {
+                    "message": {
+                      "fieldType": {
+                        "type": "string"
+                      },
+                      "optional": false
+                    },
+                    "ok": {
+                      "fieldType": {
+                        "type": "literal",
+                        "value": false
+                      },
+                      "optional": false
+                    }
+                  }
+                }
+              ]
+            },
+            "optional": false
+          }
+        }
+      },
+      "visibility": {
+        "kind": "public"
+      }
+    },
+    {
+      "args": {
+        "type": "object",
+        "value": {
           "value": {
             "fieldType": {
               "type": "any"

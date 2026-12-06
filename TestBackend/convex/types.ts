@@ -62,3 +62,27 @@ export const noArgs = query({
   returns: v.string(),
   handler: async () => "no arguments",
 });
+
+// Unions told apart by a boolean literal, or by a tag some variants lack,
+// and number literals.
+const tagged = v.object({
+  level: v.union(v.literal(1), v.literal(2.5), v.literal(-1)),
+  sent: v.union(
+    v.object({ ok: v.literal(true) }),
+    v.object({ ok: v.literal(false), message: v.string() }),
+  ),
+  result: v.union(
+    v.object({
+      ok: v.literal(false),
+      error: v.object({ kind: v.literal("app_error"), message: v.string() }),
+    }),
+    v.object({ ok: v.literal(true), kind: v.literal("cancelled") }),
+    v.object({ ok: v.literal(true), kind: v.literal("found"), name: v.string() }),
+  ),
+});
+
+export const echoTagged = query({
+  args: { contract: v.literal(2), value: tagged },
+  returns: tagged,
+  handler: async (_ctx, { value }) => value,
+});

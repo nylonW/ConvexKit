@@ -177,13 +177,33 @@ function's validators. A function without a `returns` validator returns a
 | `v.optional(x)`, `v.union(x, v.null())` | `X?` |
 | `v.literal("a")`, a union of string literals | an enum with `String` raw values |
 | `v.literal(2)`, a union of number literals | an enum with `Double` raw values |
-| a union of objects told apart by a literal field | an enum with payloads |
+| a union of objects told apart by string or boolean literal fields | an enum with payloads |
 | `v.null()` | `ConvexNull` |
 | `v.any()`, any other union, no validator | `ConvexValue` |
 
 A required field that's a literal (`v.literal("fixed")`, `v.literal(2)`,
 `v.literal(true)`) defaults to that value in the generated initializer, so you
 don't pass it.
+
+A union of objects becomes an enum with a case for each object when literal
+fields tell them apart:
+
+- One field every object has as a string literal, like `kind` or `type`:
+  `{kind: "circle", radius} | {kind: "square", side}` gives `.circle(Circle)`
+  and `.square(Square)`.
+- Otherwise, one field every object has as a boolean literal:
+  `{ok: true} | {ok: false, message}` gives `.okTrue(OkTrue)` and
+  `.okFalse(OkFalse)`.
+- Otherwise, several such fields read together, where an object that doesn't
+  have one as a literal matches any value of it:
+  `{ok: false, error} | {ok: true, kind: "found", ...} | {ok: true, kind: "cancelled"}`
+  gives `.okFalse`, `.found` and `.cancelled`. The fields most objects have
+  are read first, and a field is used only if it tells apart objects the ones
+  before it don't.
+
+A case is named after the object's string literals, or after its boolean
+ones (`okFalse`) if it has none, or after all of them if those names clash.
+A value no case matches fails to decode.
 
 A query that takes `paginationOpts` gets a `PaginatedQueryReference`, for
 `client.paginate`. A paginated query that also accepts `streamArgs` gets an

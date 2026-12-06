@@ -68,6 +68,21 @@ struct GeneratedAPITests {
         }
     }
 
+    @Test func taggedUnionsAndNumberLiteralsRoundTrip() async throws {
+        typealias Value = API.types.EchoTaggedArgs.Value
+        let values: [Value] = [
+            .init(level: ._1, result: .okFalse(.init(error: .init(message: "Down"))), sent: .okTrue(.init())),
+            .init(level: ._2_5, result: .cancelled(.init()), sent: .okFalse(.init(message: "No"))),
+            .init(level: .minus1, result: .found(.init(name: "Ladybird")), sent: .okTrue(.init())),
+        ]
+        for value in values {
+            // The server checks the arguments, `contract: 2` among them, and
+            // what it returns against the validators.
+            let echoed = try await client.query(API.types.echoTagged, .init(value: value))
+            #expect(try ConvexValue(encoding: echoed) == ConvexValue(encoding: value))
+        }
+    }
+
     @Test func optimisticUpdatesUseTheGeneratedTypes() async throws {
         let args = API.messages.ListArgs(channel: channel)
         let results = Recorder(client.subscribe(API.messages.list, args))
