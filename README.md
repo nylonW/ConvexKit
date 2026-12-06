@@ -236,6 +236,13 @@ is a `v.number()`. A `Date` is a number of milliseconds, like `_creationTime`.
 - **Agent streaming (`ConvexKitAgent`):** Swift port of `@convex-dev/agent/react`
   with `AgentDeltaStreams`, `AgentUIMessages`, `@ConvexUIMessages`,
   `OptimisticLocalStore.optimisticallySendMessage`, and `SmoothText`.
+  `SmoothText` reveals a reply paragraph by paragraph by default: completed
+  Markdown blocks appear whole and fade in (at most every 400 ms), the block
+  still being written is held back, and the rest shows the moment the stream
+  ends. For the `useSmoothText` typewriter, pass
+  `SmoothText(text, isStreaming: streaming, charsPerSecond: 120)` or
+  `granularity: .character`. `StableMarkdown.prefix(of:)` is the same rule
+  without SwiftUI, for your own Markdown renderer.
 - **Mobile lifecycle & network resilience:** `pause()`, `resume()`,
   `reconnectIfNeeded()`, automatic `NWPathMonitor` reconnect on Apple platforms,
   and `ConnectionDetails` (`isWebSocketConnected`, `hasInflightRequests`,
