@@ -175,10 +175,15 @@ function's validators. A function without a `returns` validator returns a
 | `v.object({...})` | a struct |
 | an object with `_id` and `_creationTime` | `API.Doc.messages`, shared by all functions |
 | `v.optional(x)`, `v.union(x, v.null())` | `X?` |
-| a union of string literals | an enum with raw values |
+| `v.literal("a")`, a union of string literals | an enum with `String` raw values |
+| `v.literal(2)`, a union of number literals | an enum with `Double` raw values |
 | a union of objects told apart by a literal field | an enum with payloads |
 | `v.null()` | `ConvexNull` |
 | `v.any()`, any other union, no validator | `ConvexValue` |
+
+A required field that's a literal (`v.literal("fixed")`, `v.literal(2)`,
+`v.literal(true)`) defaults to that value in the generated initializer, so you
+don't pass it.
 
 A query that takes `paginationOpts` gets a `PaginatedQueryReference`, for
 `client.paginate`. A paginated query that also accepts `streamArgs` gets an

@@ -71,6 +71,27 @@ enum SwiftNames {
         escaped(isIdentifier(name) && name.first!.isLowercase ? name : camelCased(name))
     }
 
+    /// The name of an enum case for a number literal: `2` becomes `_2`,
+    /// `0.5` becomes `_0_5` and `-1` becomes `minus1`.
+    static func caseName(number: Double) -> String {
+        var text = literal(number: number)
+        var prefix = "_"
+        if text.hasPrefix("-") {
+            text.removeFirst()
+            prefix = "minus"
+        }
+        return prefix + String(text.compactMap { $0 == "." ? "_" : $0 == "+" ? nil : $0 })
+    }
+
+    /// A Swift number literal for `number`, without a fraction when it's a
+    /// whole number.
+    static func literal(number: Double) -> String {
+        if number == number.rounded(), abs(number) < 1e15 {
+            return String(Int64(number))
+        }
+        return "\(number)"
+    }
+
     private static func camelCased(_ name: String) -> String {
         let words = words(name)
         var result = (words.first.map(lowercasedFirst) ?? "") + words.dropFirst().map(capitalized).joined()

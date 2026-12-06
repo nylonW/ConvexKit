@@ -110,6 +110,29 @@ import Testing
         #expect(code.contains(#"public static let get = QueryReference<[String: ConvexValue], ConvexValue>("things:get")"#))
     }
 
+    @Test func numberLiteralsAreEnumsWithTheirValues() throws {
+        let code = try generate(
+            #"""
+            {"identifier": "scan.js:identify", "functionType": "Action", "visibility": {"kind": "public"},
+             "args": {"type": "object", "value": {
+                "contract": {"fieldType": {"type": "literal", "value": 2}, "optional": false},
+                "level": {"fieldType": {"type": "union", "value": [
+                    {"type": "literal", "value": 1}, {"type": "literal", "value": 0.5}, {"type": "literal", "value": -3}
+                ]}, "optional": true},
+                "since": {"fieldType": {"type": "literal", "value": 1}, "optional": true}
+             }},
+             "returns": {"type": "null"}}
+            """#)
+        // Like a string literal: the only value there is, so callers leave it out.
+        #expect(code.contains("public init(contract: Contract = ._2, level: Level? = nil, since: Since? = nil)"))
+        #expect(code.contains("public enum Contract: Double, Codable, Hashable, Sendable, CaseIterable {"))
+        #expect(code.contains("case _2 = 2"))
+        #expect(code.contains("public enum Level: Double, Codable, Hashable, Sendable, CaseIterable {"))
+        #expect(code.contains("case _1 = 1"))
+        #expect(code.contains("case _0_5 = 0.5"))
+        #expect(code.contains("case minus3 = -3"))
+    }
+
     @Test func aTableGetsOneDocumentTypeAndOtherShapesTheirOwn() throws {
         let document = #"""
             {"type": "object", "value": {

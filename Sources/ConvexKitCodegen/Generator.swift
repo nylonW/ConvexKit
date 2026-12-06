@@ -15,7 +15,8 @@ import Foundation
 /// | `v.object({...})` | a struct |
 /// | an object with `_id` and `_creationTime` | `API.Doc.messages`, shared by all functions |
 /// | `v.optional(x)`, `v.union(x, v.null())` | `X?` |
-/// | a union of string literals | an enum with raw values |
+/// | `v.literal("a")`, a union of string literals | an enum with `String` raw values |
+/// | `v.literal(2)`, a union of number literals | an enum with `Double` raw values |
 /// | a union of objects told apart by a literal field | an enum with payloads |
 /// | `v.null()` | `ConvexNull` |
 /// | `v.any()`, any other union, no validator | `ConvexValue` |
@@ -111,6 +112,8 @@ public struct Generator {
 private indirect enum Declaration {
     case structure(Structure)
     case stringEnum(name: String, cases: [(name: String, rawValue: String)])
+    /// Raw values are Swift number literals, like `2` or `0.5`.
+    case numberEnum(name: String, cases: [(name: String, rawValue: String)])
     case taggedUnion(TaggedUnion)
 }
 
@@ -361,7 +364,8 @@ private struct Builder {
             return ("Id<\(namespace).Tables.\(SwiftNames.memberName(table))>", false)
         case .literal(.string(let value)):
             return (stringEnum([value], named: name, in: &scope), false)
-        case .literal(.number): return ("Double", false)
+        case .literal(.number(let value)):
+            return (numberEnum([value], named: name, in: &scope), false)
         case .literal(.boolean): return ("Bool", false)
         case .literal(.other): return ("ConvexValue", false)
         case .array(let element):
@@ -391,6 +395,12 @@ private struct Builder {
         if literals.count == variants.count {
             return stringEnum(literals, named: name, in: &scope)
         }
+        let numbers = variants.compactMap { variant -> Double? in
+            if case .literal(.number(let value)) = variant { value } else { nil }
+        }
+        if numbers.count == variants.count {
+            return numberEnum(numbers, named: name, in: &scope)
+        }
         if let tagged = taggedUnion(variants, named: name, in: &scope) {
             return tagged
         }
@@ -402,6 +412,18 @@ private struct Builder {
         var caseNames = NameScope()
         let cases = values.map { (name: caseNames.unique(SwiftNames.caseName($0)), rawValue: $0) }
         scope.declarations.append(.stringEnum(name: typeName, cases: cases))
+        return typeName
+    }
+
+    private mutating func numberEnum(_ values: [Double], named name: String, in scope: inout Scope) -> String {
+        let typeName = scope.names.unique(SwiftNames.typeName(name))
+        var caseNames = NameScope()
+        var seen = Set<Double>()
+        // Swift doesn't allow two cases with the same raw value.
+        let cases = values.filter { seen.insert($0).inserted }.map { value in
+            (name: caseNames.unique(SwiftNames.caseName(number: value)), rawValue: SwiftNames.literal(number: value))
+        }
+        scope.declarations.append(.numberEnum(name: typeName, cases: cases))
         return typeName
     }
 
@@ -486,9 +508,14 @@ private struct Builder {
                 property.defaultValue = "nil"
             } else if resolved.isNullable {
                 property.encodesNull = true
-            } else if case .literal(.string(let value)) = field.validator {
+            } else if case .literal(let literal) = field.validator {
                 // The only value there is.
-                property.defaultValue = ".\(SwiftNames.caseName(value))"
+                switch literal {
+                case .string(let value): property.defaultValue = ".\(SwiftNames.caseName(value))"
+                case .number(let value): property.defaultValue = ".\(SwiftNames.caseName(number: value))"
+                case .boolean(let value): property.defaultValue = "\(value)"
+                case .other: break
+                }
             }
             structure.properties.append(property)
         }
@@ -532,6 +559,13 @@ private struct Builder {
             writer.block("\(access) enum \(name): String, Codable, Hashable, Sendable, CaseIterable") { writer in
                 for (name, rawValue) in cases {
                     writer.line("case \(name) = \(SwiftNames.literal(rawValue))")
+                }
+            }
+
+        case .numberEnum(let name, let cases):
+            writer.block("\(access) enum \(name): Double, Codable, Hashable, Sendable, CaseIterable") { writer in
+                for (name, rawValue) in cases {
+                    writer.line("case \(name) = \(rawValue)")
                 }
             }
 
