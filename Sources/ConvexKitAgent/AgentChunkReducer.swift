@@ -400,7 +400,8 @@ public func combineUIMessages(_ messages: [AgentUIMessage]) -> [AgentUIMessage] 
             if !mergedParts.isEmpty {
                 mergedText = AgentUIMessage.joinText(from: mergedParts)
             } else {
-                mergedText = [last.text, message.text].filter { !$0.isEmpty }.joined()
+                // Messages made without parts (JS always has them).
+                mergedText = [last.text, message.text].filter { !$0.isEmpty }.joined(separator: " ")
             }
 
             let mergedStatus: AgentMessageStatus

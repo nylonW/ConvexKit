@@ -210,7 +210,7 @@ struct AgentModelAndReducerTests {
             stepOrder: 1,
             status: .streaming,
             role: .assistant,
-            parts: [.text(.init(text: " Part 2"))]
+            parts: [.text(.init(text: "Part 2"))]
         )
 
         let combined = combineUIMessages([streamingStep1, pendingUser, streamingStep0, savedUser, savedStep0])
@@ -226,8 +226,41 @@ struct AgentModelAndReducerTests {
         #expect(combined[1].parts == [
             .text(.init(text: "Part 1 final")),
             .stepStart,
-            .text(.init(text: " Part 2")),
+            .text(.init(text: "Part 2")),
         ])
+    }
+
+    /// `@convex-dev/agent`'s `joinText`: the non-empty text parts, joined
+    /// with a space.
+    @Test func textJoinsTextPartsWithASpaceLikeTheAgent() throws {
+        let parts: [AgentMessagePart] = [
+            .text(.init(text: "Let me check.")),
+            .stepStart,
+            .reasoning(.init(text: "hidden")),
+            .text(.init(text: "")),
+            .text(.init(text: "It's harmless.")),
+        ]
+        #expect(AgentUIMessage.joinText(from: parts) == "Let me check. It's harmless.")
+        #expect(AgentUIMessage(id: "a", order: 0, status: .success, role: .assistant, parts: parts).text
+            == "Let me check. It's harmless.")
+        #expect(AgentUIMessage.joinText(from: [.stepStart]) == "")
+
+        let saved: ConvexValue = [
+            "order": 0, "role": "assistant",
+            "parts": [["type": "text", "text": "One."], ["type": "text", "text": "Two."]],
+        ]
+        #expect(try saved.decode(AgentUIMessage.self).text == "One. Two.")
+
+        // The steps of one answer, combined.
+        let combined = combineUIMessages([
+            AgentUIMessage(id: "s0", order: 1, stepOrder: 0, status: .success, role: .assistant,
+                parts: [.text(.init(text: "Let me check."))]),
+            AgentUIMessage(id: "s1", order: 1, stepOrder: 1, status: .success, role: .assistant,
+                parts: [.tool(.init(toolName: "search", toolCallId: "c1", state: .outputAvailable))]),
+            AgentUIMessage(id: "s2", order: 1, stepOrder: 2, status: .success, role: .assistant,
+                parts: [.stepStart, .text(.init(text: "It's harmless."))]),
+        ])
+        #expect(combined.map(\.text) == ["Let me check. It's harmless."])
     }
 
     @Test func startOrderRoundsDownToMultiplesOfTen() {
@@ -278,7 +311,7 @@ struct AgentModelAndReducerTests {
             stepOrder: 1,
             status: .streaming,
             role: .assistant,
-            parts: [.text(.init(text: " more"))]
+            parts: [.text(.init(text: "more"))]
         )
         let combined = combineUIMessages([streamingMsg, persistedStep0, streamingStep1])
         #expect(combined.count == 1)

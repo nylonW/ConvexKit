@@ -453,10 +453,13 @@ public struct AgentUIMessage: Codable, Hashable, Sendable, Identifiable {
         try container.encode(_creationTime, forKey: ._creationTime)
     }
 
-    static func joinText(from parts: [AgentMessagePart]) -> String {
+    /// The text of a message's parts: its non-empty text parts joined with
+    /// a space, as `@convex-dev/agent`'s `joinText` does (so the text of two
+    /// steps doesn't run together).
+    public static func joinText(from parts: [AgentMessagePart]) -> String {
         parts.compactMap { part in
-            if case .text(let t) = part { t.text } else { nil }
-        }.joined()
+            if case .text(let t) = part, !t.text.isEmpty { t.text } else { nil }
+        }.joined(separator: " ")
     }
 }
 
