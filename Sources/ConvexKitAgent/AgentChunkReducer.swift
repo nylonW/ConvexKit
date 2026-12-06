@@ -349,7 +349,9 @@ public struct AgentStreamChunkState: Sendable {
 
 /// Deduplicates messages by `(order, stepOrder)` (preferring finalized over
 /// streaming over pending) and combines multi-step assistant messages sharing
-/// the same `order` (including across pagination boundaries).
+/// the same `order` (including across pagination boundaries): their parts in
+/// order, with one part for each tool call, the text of all of them, and the
+/// newest step's status.
 ///
 /// Matches `@convex-dev/agent/react`'s `combineUIMessages`.
 public func combineUIMessages(_ messages: [AgentUIMessage]) -> [AgentUIMessage] {
@@ -386,15 +388,20 @@ public func combineUIMessages(_ messages: [AgentUIMessage]) -> [AgentUIMessage] 
             last.role == .assistant,
             message.role == .assistant
         {
+            // As in JS: the parts one after the other, except that a tool
+            // call already there is updated (and moved to the end) rather
+            // than shown twice, as when its call and result were split.
             var mergedParts = last.parts
-            if !mergedParts.isEmpty && !message.parts.isEmpty {
-                if case .stepStart = message.parts.first {
-                    // Already starts with a step boundary.
-                } else {
-                    mergedParts.append(.stepStart)
+            for part in message.parts {
+                guard case .tool(let tool) = part,
+                    let index = mergedParts.firstIndex(where: { $0.toolCallId == tool.toolCallId }),
+                    case .tool(let previous) = mergedParts.remove(at: index)
+                else {
+                    mergedParts.append(part)
+                    continue
                 }
+                mergedParts.append(.tool(previous.merged(with: tool)))
             }
-            mergedParts.append(contentsOf: message.parts)
 
             let mergedText: String
             if !mergedParts.isEmpty {
@@ -418,6 +425,24 @@ public func combineUIMessages(_ messages: [AgentUIMessage]) -> [AgentUIMessage] 
         }
     }
     return combined
+}
+
+extension AgentMessagePart {
+    fileprivate var toolCallId: String? {
+        if case .tool(let tool) = self { tool.toolCallId } else { nil }
+    }
+}
+
+extension AgentMessagePart.ToolPart {
+    /// `newer`, with what it doesn't have taken from this part (JS
+    /// `mergeParts`: the newer part's defined fields over the older's).
+    fileprivate func merged(with newer: Self) -> Self {
+        var merged = newer
+        merged.input = newer.input ?? input
+        merged.output = newer.output ?? output
+        merged.errorText = newer.errorText ?? errorText
+        return merged
+    }
 }
 
 private func shouldReplace(existing: AgentUIMessage, candidate: AgentUIMessage) -> Bool {

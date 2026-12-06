@@ -218,14 +218,13 @@ struct AgentModelAndReducerTests {
         // User message deduplicated: saved (.success) wins over pending.
         #expect(combined[0].id == "db-1")
         #expect(combined[0].status == .success)
-        // Assistant steps 0 and 1 merged into one message with stepStart divider and streaming status.
+        // Assistant steps 0 and 1 merged into one message with the newest step's status.
         #expect(combined[1].order == 1)
         #expect(combined[1].stepOrder == 1)
         #expect(combined[1].status == .streaming)
         #expect(combined[1].text == "Part 1 final Part 2")
         #expect(combined[1].parts == [
             .text(.init(text: "Part 1 final")),
-            .stepStart,
             .text(.init(text: "Part 2")),
         ])
     }
@@ -342,6 +341,37 @@ struct AgentModelAndReducerTests {
         #expect(combinedStatus(.success, .streaming) == .streaming)
         #expect(combinedStatus(.streaming, .pending) == .pending)
         #expect(combinedStatus(.failed, .streaming) == .streaming)
+    }
+
+    /// JS `combineUIMessages` adds no step boundary of its own, and merges
+    /// the parts of a tool call split across steps into one.
+    @Test func combinedStepsHaveOnePartForEachToolCall() {
+        let call = AgentUIMessage(
+            id: "a", order: 1, stepOrder: 0, status: .success, role: .assistant,
+            parts: [
+                .text(.init(text: "Looking.")),
+                .stepStart,
+                .tool(.init(toolName: "search", toolCallId: "c1", state: .inputAvailable, input: ["q": "ant"])),
+            ])
+        let result = AgentUIMessage(
+            id: "b", order: 1, stepOrder: 1, status: .success, role: .assistant,
+            parts: [
+                .tool(.init(toolName: "search", toolCallId: "c1", state: .outputAvailable, output: ["hits": 2])),
+                .text(.init(text: "Found it.")),
+            ])
+        let combined = combineUIMessages([call, result])
+        #expect(combined.count == 1)
+        #expect(
+            combined.first?.parts == [
+                .text(.init(text: "Looking.")),
+                .stepStart,
+                .tool(
+                    .init(
+                        toolName: "search", toolCallId: "c1", state: .outputAvailable, input: ["q": "ant"],
+                        output: ["hits": 2])),
+                .text(.init(text: "Found it.")),
+            ])
+        #expect(combined.first?.text == "Looking. Found it.")
     }
 
     @Test func startOrderRoundsDownToMultiplesOfTen() {
