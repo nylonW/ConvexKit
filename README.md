@@ -83,6 +83,18 @@ The core depends on [a fork of convex-rs](https://github.com/nylonW/convex-rs/tr
 that adds optimistic updates and fixes how the client behaves offline.
 `rust/Cargo.toml` names the commit of the fork it's built from.
 
+### WebSocket transport
+
+For secure sync connections, the Rust client uses rustls with AWS-LC and
+platform certificate verification (Security.framework on iOS and macOS).
+It prefers X25519MLKEM768 in TLS 1.3. Negotiation depends on the server.
+Peers can still use classical key exchange or TLS 1.2. No minimum OS
+version change is required. The provider is scoped to the WebSocket client.
+
+HTTP actions continue to use URLSession. Local development with an
+explicit HTTP deployment URL still uses plain WebSockets. On Linux, make
+sure the system CA store is installed and current.
+
 ## Building and testing
 
 You need Rust, Swift 6 and Node.js.

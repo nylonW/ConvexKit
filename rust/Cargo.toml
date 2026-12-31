@@ -27,18 +27,9 @@ thiserror = "2"
 tokio = { version = "1", features = [ "rt-multi-thread", "sync", "macros" ] }
 uniffi = "0.33"
 
-# convex is the fork of convex-rs with optimistic updates, at a commit of its
-# branch optimistic-updates. To build against a checkout of the fork instead,
-# see "Working on the fork" in the README.
-#
-# Apple platforms use the system's TLS. Elsewhere rustls is used rather than
-# OpenSSL, which would clash with the copy Foundation loads on Linux.
-[target.'cfg(target_vendor = "apple")'.dependencies]
-convex = { git = "https://github.com/nylonW/convex-rs", rev = "ab34b98ca006a4dd3bc42d58270676b83566be8e", default-features = false, features = [ "native-tls" ] }
-
-[target.'cfg(not(target_vendor = "apple"))'.dependencies]
-convex = { git = "https://github.com/nylonW/convex-rs", rev = "ab34b98ca006a4dd3bc42d58270676b83566be8e", default-features = false, features = [ "rustls-tls-webpki-roots" ] }
-rustls = { version = "0.23", default-features = false, features = [ "ring", "std" ] }
+# The fork supplies the WebSocket connector and the TLS provider. Keep
+# certificate verification on the platform and avoid a process-global provider.
+convex = { git = "https://github.com/nylonW/convex-rs", rev = "81650aea196bfc176c9785a96a6a6040141fc699", default-features = false, features = [ "rustls-tls-platform" ] }
 
 [profile.release]
 lto = true

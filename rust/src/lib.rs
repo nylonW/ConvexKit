@@ -225,11 +225,6 @@ impl FfiClient {
         query_listener: Arc<dyn FfiQueryListener>,
         connection_listener: Arc<dyn FfiConnectionListener>,
     ) -> Result<Arc<Self>, FfiError> {
-        // rustls needs to be told which cryptography to use. This fails if
-        // the app already chose, which is fine.
-        #[cfg(not(target_vendor = "apple"))]
-        let _ = rustls::crypto::ring::default_provider().install_default();
-
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("convexkit")
