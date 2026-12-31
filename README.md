@@ -35,7 +35,7 @@ In Xcode, add the package `https://github.com/nylonW/ConvexKit`, or in
 `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/nylonW/ConvexKit", from: "0.1.0")
+.package(url: "https://github.com/nylonW/ConvexKit", from: "0.3.2")
 ```
 
 Add the product `ConvexKit` to your target, and `ConvexKitSwiftUI` for the

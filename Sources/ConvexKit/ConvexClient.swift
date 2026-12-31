@@ -585,5 +585,5 @@ private final class OrderedStateDelivery: @unchecked Sendable {
 }
 
 enum ConvexKitVersion {
-    static let current = "0.2.3"
+    static let current = "0.3.2"
 }
